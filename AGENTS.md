@@ -64,9 +64,14 @@ Tests behind `//go:build live` talk to a real Zotero. CI runs those under
 `internal/` against a seeded sandbox (see [CI and release](#ci-and-release)); the
 two under `cmd/zot` authorize interactively, so they run only locally. Locally,
 `just test-live` runs all of them against `ZOTGO_BASE_URL`, or
-`http://localhost:23119` when it is unset, and skips when nothing answers. They exist because the `httptest` fakes are seeded from shapes *we*
-captured, so they encode our reading of the API and cannot falsify it. The live
-tests decode Zotero's responses independently and compare.
+`http://localhost:23119` when it is unset, and skips when nothing answers.
+Against an unattended sandbox the two `cmd/zot` tests each wait out the
+two-minute authorize timeout and fail; run
+`go test -tags live ./internal/... -run TestLive` there instead.
+
+The live tests exist because the `httptest` fakes are seeded from shapes *we*
+captured, so the fakes encode our reading of the API and cannot falsify it. The
+live tests decode Zotero's responses independently and compare.
 
 `just check` vets them under the build tag. Without that they compile only when
 someone remembers, and an API change rots them silently.
@@ -242,8 +247,8 @@ Four GitHub Actions workflows live under `.github/workflows/`:
 - `live.yml` — the live suite against a Zotero that `just test-live-version`
   downloads, seeds unattended and runs under a virtual display: one pinned
   Zotero version on every PR and push to `main`, and a matrix of boundary
-  versions weekly and on dispatch. The file says which versions and why. It is not a
-  required check, so read its result before merging.
+  versions weekly and on dispatch. The file says which versions and why. It is
+  not a required check, so read its result before merging.
 - `docs.yml` — builds the mdBook under `docs/` and publishes it to GitHub Pages
   on a push to `main` that touches `docs/`, `book.toml` or the workflow itself,
   and on dispatch.
@@ -251,8 +256,8 @@ Four GitHub Actions workflows live under `.github/workflows/`:
   linux/macOS/windows × amd64/arm64 and publishes a GitHub Release with
   checksums, marked as a prerelease when the tag is a semver prerelease.
 
-The check, test, race and vuln jobs run through `just`, so they match the local
-gate; the snapshot build calls goreleaser's action directly.
+The `check`, `test`, `race` and `audit` (`just vuln`) jobs run through `just`, so
+they match the local gate; `release-snapshot` calls goreleaser's action directly.
 
 ## Pull requests
 
@@ -265,7 +270,9 @@ on `main`: write it as the commit message.
 - **Workflows wait for approval on a first-time contributor's PR**
   (`first_time_contributors`) and start at once for anyone who has contributed
   before. Until approval the only checks are whatever installed apps report, so
-  read the check names, not the count: CI has run only when `ok` reports.
+  read the check names, not the count. `ok` proves CI ran only when the PR leaves
+  `.github/workflows/` untouched: a `pull_request` run uses the PR's own workflow
+  files, and the ruleset matches the check by name.
 - **Do not count on code scanning for fork code.** CodeQL's default setup has
   analyzed same-repo PRs (#141) but not fork heads (#115 and #123 ran CI with no
   `Analyze` run), so fork code is first scanned on `main`, after merge. That is
@@ -274,12 +281,21 @@ on `main`: write it as the commit message.
 - **Read before running.** Read the entire diff, and check the file list for
   anything outside the stated scope before running any of it. Running the gate
   runs the fork's own code, not only its Go: `justfile` recipes are shell,
-  `just check` builds tools from `tools/go.mod` and `tools/go.sum`, and
-  `just setup` points `core.hooksPath` at `.githooks`, so a commit runs the
-  fork's hook. So check `justfile`, `tools/`, `.githooks/`, `go.mod`/`go.sum`,
-  `.github/`, network calls, `init()` and build tags first, and run it in a
-  throwaway clone with no credentials in its environment. Then run `just check`
-  and `just test`, revert the fix, and confirm its test fails without it.
+  `just check` builds tools from `tools/go.mod` and `tools/go.sum`,
+  `.goreleaser.yaml` hooks run in the snapshot build, and `live.yml` runs
+  `internal/devtool/seedsandbox`. `just setup` sets `core.hooksPath` to the
+  relative `.githooks`, so in any clone where it ever ran, committing on a
+  checked-out fork branch runs that branch's hook. Check those, `go.mod`/`go.sum`,
+  `.github/`, network calls, `init()` and build tags first.
+- **Run it where it cannot reach your library.** A fresh clone is not isolation:
+  it shares your home directory and loopback. Any `_test.go` can read the whole
+  library from a Zotero on `localhost:23119`, since Local API reads need no key,
+  and can read zotgo's stored write key from `os.UserConfigDir()/zotgo` and
+  delete items with it. Run fork code in a container or VM with no host home
+  mounted and no route to the host's port 23119. If you cannot, at least quit
+  Zotero and point `ZOTGO_CONFIG_DIR` at an empty directory, and treat that as
+  reducing exposure, not removing it. Then run `just check` and `just test`,
+  revert the fix, and confirm its test fails without it.
 - **Never merge a fork PR on a green check alone.** A `good first issue` label
   draws unsolicited PRs within hours, sometimes several racing for one issue
   (#120 drew #122 and #123), so apply it deliberately. Judge each PR on its
