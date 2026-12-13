@@ -69,6 +69,10 @@ func renderLocalGuidance(w io.Writer, h zotero.Health) {
 		fmt.Fprint(w, "\nA server answered there, but not as Zotero: Zotero marks every response with\n")
 		fmt.Fprint(w, "X-Zotero-Version, and this one had none. Another program has the port, a proxy\n")
 		fmt.Fprint(w, "answered for it, or --url / ZOTGO_BASE_URL points somewhere else.\n")
+	case h.ProbeError != "" && h.Proxy != "":
+		fmt.Fprint(w, "\nThe ping failed at or through the proxy, so this says nothing about whether\n")
+		fmt.Fprint(w, "Zotero is running. Check that the proxy is reachable and allows the address,\n")
+		fmt.Fprint(w, "or bypass it with NO_PROXY.\n")
 	case h.ProbeError != "" && h.Connected:
 		fmt.Fprint(w, "\nSomething accepted the connection, but the exchange failed before a usable\n")
 		fmt.Fprint(w, "HTTP answer, so it says nothing about whether Zotero is running. Another\n")

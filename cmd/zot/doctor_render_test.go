@@ -142,6 +142,10 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 	if !strings.Contains(failed, "No connection was made") || !strings.Contains(failed, "the host resolves") {
 		t.Errorf("probe error, no connection: missing reachability guidance:\n%s", failed)
 	}
+	viaProxy := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "Forbidden", Connected: true, Proxy: "http://proxy:3128"})
+	if !strings.Contains(viaProxy, "failed at or through the proxy") || strings.Contains(viaProxy, "Another\nprogram may hold the port") || strings.Contains(viaProxy, "the host resolves") {
+		t.Errorf("probe error through a proxy: guidance about the wrong hop:\n%s", viaProxy)
+	}
 	hungUp := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "EOF", Connected: true})
 	if !strings.Contains(hungUp, "Something accepted the connection") || strings.Contains(hungUp, "the host resolves") {
 		t.Errorf("probe error after a connection: wrong guidance:\n%s", hungUp)

@@ -160,6 +160,9 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 		// Neither reaches a socket's silence: no scheme fails before any dial,
 		// and https against a plain-http server is answered, in plaintext.
 		{"URL without a scheme", strings.TrimPrefix(refusedURL, "http://"), false, false, true, "the ping failed"},
+		// Fails inside the transport, before any dial: a probe error with no
+		// connection, which the guidance must not blame on the port's holder.
+		{"unsupported scheme", "ftp://" + strings.TrimPrefix(refusedURL, "http://"), false, false, true, "the ping failed"},
 		{"https to a plain-http server", "https://" + strings.TrimPrefix(notFound.URL, "http://"), false, false, true, "the ping failed"},
 	} {
 		if c.url == "" {
@@ -171,6 +174,14 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 			h := New(c.url, WithTimeout(200*time.Millisecond)).CheckHealth(context.Background())
 			if h.ZoteroRunning || h.Ready() {
 				t.Fatalf("running=%v ready=%v, want both false: %+v", h.ZoteroRunning, h.Ready(), h)
+			}
+			// Connected drives the guidance for a probe error, so it is checked
+			// wherever a probe error is expected.
+			if c.probeError {
+				wantConnected := c.name != "URL without a scheme" && c.name != "unsupported scheme"
+				if h.Connected != wantConnected {
+					t.Errorf("connected=%v, want %v", h.Connected, wantConnected)
+				}
 			}
 			if h.Reachable != c.reachable || h.Unresponsive != c.unresponsive || (h.ProbeError != "") != c.probeError {
 				t.Errorf("reachable=%v unresponsive=%v probeError=%q, want %v/%v/%v", h.Reachable, h.Unresponsive, h.ProbeError, c.reachable, c.unresponsive, c.probeError)
