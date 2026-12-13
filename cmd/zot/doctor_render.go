@@ -38,7 +38,7 @@ func renderLocalStatus(w io.Writer, h zotero.Health) {
 		fmt.Fprintf(w, "  %s Something other than Zotero is answering at %s\n", cross, h.Endpoint.BaseURL)
 		return
 	case h.Unresponsive && h.Proxy != "":
-		fmt.Fprintf(w, "  %s The proxy %s accepted the connection but did not answer\n", cross, h.Proxy)
+		fmt.Fprintf(w, "  %s The proxy %s accepted the connection, and no answer came through it\n", cross, h.Proxy)
 		return
 	case h.Unresponsive:
 		fmt.Fprintf(w, "  %s Something is listening at %s but did not answer\n", cross, h.Endpoint.BaseURL)
@@ -69,13 +69,18 @@ func renderLocalGuidance(w io.Writer, h zotero.Health) {
 		fmt.Fprint(w, "\nA server answered there, but not as Zotero: Zotero marks every response with\n")
 		fmt.Fprint(w, "X-Zotero-Version, and this one had none. Another program has the port, a proxy\n")
 		fmt.Fprint(w, "answered for it, or --url / ZOTGO_BASE_URL points somewhere else.\n")
+	case h.ProbeError != "" && h.Connected:
+		fmt.Fprint(w, "\nSomething accepted the connection, but the exchange failed before a usable\n")
+		fmt.Fprint(w, "HTTP answer, so it says nothing about whether Zotero is running. Another\n")
+		fmt.Fprint(w, "program may hold the port, or the scheme in --url / ZOTGO_BASE_URL may be\n")
+		fmt.Fprint(w, "wrong (Zotero listens on http://localhost:23119 by default).\n")
 	case h.ProbeError != "":
-		fmt.Fprint(w, "\nThe ping got no HTTP answer, so it says nothing about whether Zotero is\n")
-		fmt.Fprint(w, "running. Check the scheme and host in --url / ZOTGO_BASE_URL\n")
-		fmt.Fprint(w, "(Zotero listens on http://localhost:23119 by default), that the host resolves,\n")
-		fmt.Fprint(w, "and that no firewall drops the connection.\n")
+		fmt.Fprint(w, "\nNo connection was made, so this says nothing about whether Zotero is running.\n")
+		fmt.Fprint(w, "Check the scheme and host in --url / ZOTGO_BASE_URL (Zotero listens on\n")
+		fmt.Fprint(w, "http://localhost:23119 by default), that the host resolves, and that no\n")
+		fmt.Fprint(w, "firewall drops the connection.\n")
 	case h.Unresponsive && h.Proxy != "":
-		fmt.Fprint(w, "\nThe proxy may be unable to reach Zotero, or slow to report it.\n")
+		fmt.Fprint(w, "\nThe proxy, or whatever it relays to, did not answer before the timeout.\n")
 	case h.Unresponsive:
 		fmt.Fprint(w, "\nSomething accepted the connection but sent no answer. Zotero may still be\n")
 		fmt.Fprint(w, "starting or busy; re-run `zot doctor`. If it persists, another program may hold\n")

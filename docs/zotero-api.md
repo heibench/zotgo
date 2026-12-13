@@ -38,16 +38,18 @@ apply. Served by `server_localAPI.js`.
     at that address: Zotero is not running, serves another port
     (`extensions.zotero.httpServer.port`), or the client is in another network
     namespace (a container, WSL2);
-  - a connection is made and not one byte comes back before the timeout →
-    something is listening and not answering, which says nothing either way
-    (through a proxy, that something is the proxy);
+  - a connection is made and no HTTP response byte comes back before the
+    timeout → something is listening and not answering, which says nothing
+    either way (through a proxy, it may be the proxy or what it relays to);
   - a response without `X-Zotero-Version` → not Zotero, whatever its status;
   - any other failure (a dial that times out because packets are dropped, a DNS
     failure, a hang-up, no URL scheme, a rejected TLS handshake, a response that
     is not HTTP, a proxy refusing) → reported with its error.
 
   Only those first two claims are made because only they are deterministic.
-  Whether a connection was made and whether any byte came back are observed
+  The ping does not follow redirects, so a redirect is an answer from the
+  address asked, not a failure at the address it names. Whether a connection
+  was made and whether any HTTP response byte came back are observed
   (`httptrace`), not inferred from the error: a dial that times out and a
   request that times out carry the same error type, and a hang-up surfaces as
   EOF, a reset or "server closed idle connection" depending on timing.

@@ -25,11 +25,13 @@ type Health struct {
 	//
 	// ZoteroRunning is true when the ping was answered by Zotero itself: the
 	// response carries X-Zotero-Version, which Zotero 7+ puts on every response.
-	// Unresponsive is true when something accepted the connection and sent not
-	// one byte before the client timed out. ProbeError holds any failure that is
-	// neither that nor a refused dial, such as a hang-up, an unsupported URL
-	// scheme, a rejected TLS handshake, a response that is not HTTP or a proxy
-	// refusing, reported with its error text. With none of these set and Reachable false, nothing accepted a
+	// Unresponsive is true when something accepted the connection and no HTTP
+	// response byte came back before the client timed out. ProbeError holds any
+	// failure that is neither that nor a refused dial, such as a hang-up, an
+	// unsupported URL scheme, a rejected TLS handshake, a response that is not
+	// HTTP or a proxy refusing, reported with its error text. Connected records
+	// whether the ping's connection was made, so a probe error can say whether
+	// anything was reached. With none of these set and Reachable false, nothing accepted a
 	// connection at all. Proxy is the HTTP proxy the ping went through, as
 	// scheme://host, or empty when it went direct. ZoteroVersion is Zotero's reported
 	// version. LocalAPIEnabled is true when the Local API serves protected routes
@@ -37,6 +39,7 @@ type Health struct {
 	ZoteroRunning   bool
 	Unresponsive    bool
 	ProbeError      string
+	Connected       bool
 	Proxy           string
 	ZoteroVersion   string
 	LocalAPIEnabled bool
@@ -94,8 +97,10 @@ func (c *Client) checkLocal(ctx context.Context) Health {
 	// Liveness + version. The connector ping is never gated by any pref. Its
 	// failure makes only the two claims that are deterministic: a refused
 	// connection with no proxy in between means nothing is listening, and a
-	// connection made with not one byte back before the client's timeout means
-	// something is listening and did not answer. Every other failure (a dial that
+	// connection made with no HTTP response byte back before the client's timeout
+	// means something is listening and did not answer. The ping does not follow
+	// redirects: a redirect is an answer, and following one would put a second
+	// address's failure under the first's name. Every other failure (a dial that
 	// timed out, a DNS failure, a hang-up, a rejected TLS handshake, a response
 	// that is not HTTP, a proxy refusing) is reported with its own error.
 	h.Proxy = proxyFor(c.profile.BaseURL)
@@ -108,9 +113,19 @@ func (c *Client) checkLocal(ctx context.Context) Health {
 		},
 		GotFirstResponseByte: func() { answered.Store(true) },
 	}
-	resp, err := c.get(httptrace.WithClientTrace(ctx, trace), "/connector/ping")
+	ping := *c.http
+	ping.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, c.profile.BaseURL+"/connector/ping", nil)
 	if err != nil {
-		h.Unresponsive, h.ProbeError = classifyPing(err, connected.Load() && !answered.Load(), h.Proxy != "")
+		h.ProbeError = err.Error()
+		return h
+	}
+	req.Header.Set("Zotero-API-Version", "3")
+	c.auth.authorize(req)
+	resp, err := ping.Do(req)
+	if err != nil {
+		h.Connected = connected.Load()
+		h.Unresponsive, h.ProbeError = classifyPing(err, h.Connected && !answered.Load(), h.Proxy != "")
 		return h
 	}
 	h.Reachable = true
@@ -170,7 +185,7 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 }
 
 // classifyPing sorts a failed ping. silent is true when a connection was made
-// and no byte came back. A refused dial with no proxy in between is the only
+// and no HTTP response byte came back. A refused dial with no proxy in between is the only
 // proof that nothing listens (both results zero); a silent connection that
 // ended in a timeout is unresponsive. A hang-up is not counted as unresponsive:
 // it surfaces as several different errors depending on timing, so it is
@@ -178,7 +193,7 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 func classifyPing(err error, silent, proxied bool) (unresponsive bool, probeError string) {
 	var ne net.Error
 	switch {
-	case !silent && !proxied && isRefused(err):
+	case !proxied && isRefused(err):
 		return false, ""
 	case silent && errors.As(err, &ne) && ne.Timeout():
 		return true, ""

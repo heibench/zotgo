@@ -137,14 +137,23 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 	if strings.Contains(failed, "Something is listening") || strings.Contains(failed, "Nothing accepted") {
 		t.Errorf("probe error: claims what listens at the URL:\n%s", failed)
 	}
+	// A probe error after a connection points at the port's holder, not at DNS
+	// or a firewall; one with no connection points at those.
+	if !strings.Contains(failed, "No connection was made") || !strings.Contains(failed, "the host resolves") {
+		t.Errorf("probe error, no connection: missing reachability guidance:\n%s", failed)
+	}
+	hungUp := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "EOF", Connected: true})
+	if !strings.Contains(hungUp, "Something accepted the connection") || strings.Contains(hungUp, "the host resolves") {
+		t.Errorf("probe error after a connection: wrong guidance:\n%s", hungUp)
+	}
 
 	proxied := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), Reachable: true, Proxy: "http://proxy:3128"})
 	if !strings.Contains(proxied, "through the proxy http://proxy:3128") || !strings.Contains(proxied, "NO_PROXY") {
 		t.Errorf("proxied: missing proxy guidance:\n%s", proxied)
 	}
 	silentProxy := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), Unresponsive: true, Proxy: "http://proxy:3128"})
-	if !strings.Contains(silentProxy, "The proxy http://proxy:3128 accepted the connection but did not answer") || strings.Contains(silentProxy, "Something is listening at http://x") ||
-		!strings.Contains(silentProxy, "The proxy may be unable to reach Zotero") || strings.Contains(silentProxy, "Zotero may still be") {
+	if !strings.Contains(silentProxy, "The proxy http://proxy:3128 accepted the connection, and no answer came through it") || strings.Contains(silentProxy, "Something is listening at http://x") ||
+		!strings.Contains(silentProxy, "or whatever it relays to, did not answer") || strings.Contains(silentProxy, "Zotero may still be") {
 		t.Errorf("silent proxy: blames the Zotero URL or omits the proxy:\n%s", silentProxy)
 	}
 	if strings.Contains(stranger, "through the proxy") {

@@ -30,9 +30,11 @@ Planned and outstanding work is tracked in the
   HTTP answer. It now sorts the ping by what is known to have happened. If the
   connection was refused, it lists the causes in order: Zotero not running,
   Zotero on another port, or `zot` in a container or other network namespace
-  where `localhost` is not Zotero's machine. If a connection was made and not
-  one byte came back before the timeout, it says something is listening and did
-  not answer, or names the proxy that did not. If a server answered
+  where `localhost` is not Zotero's machine. If a connection was made and no
+  HTTP response came back before the timeout, it says something is listening
+  and did not answer, or that no answer came through the proxy. The ping no
+  longer follows redirects, so a redirect reads as an answer from something
+  other than Zotero. If a server answered
   without Zotero's `X-Zotero-Version` header, it says something other than
   Zotero is answering. Any other failure, such as
   a dial that timed out, a DNS failure, a hang-up, a `--url` with no scheme, a

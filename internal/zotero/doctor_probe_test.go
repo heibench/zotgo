@@ -117,6 +117,12 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	defer notFound.Close()
 
+	closedTarget := httptest.NewServer(http.NewServeMux())
+	closedTargetURL := closedTarget.URL
+	closedTarget.Close()
+	redirect := httptest.NewServer(http.RedirectHandler(closedTargetURL+"/", http.StatusFound))
+	defer redirect.Close()
+
 	// A 200 to the ping, but without the header Zotero puts on every response.
 	unsigned := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("Zotero is running"))
@@ -147,6 +153,9 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 		// follows an answer, so it is not silence.
 		{"answers partly, then stalls", listenAndSayThenHold(t, "HTTP/1.1 200 OK\r\n"), false, false, true, "the ping failed"},
 		{"unrelated server, 404", notFound.URL, true, false, false, "something other than Zotero is answering"},
+		// A redirect is an answer from the address asked. Followed, its refused
+		// target read as "nothing accepted a connection" at this address.
+		{"redirects to a closed port", redirect.URL, true, false, false, "something other than Zotero is answering"},
 		{"200 without X-Zotero-Version", unsigned.URL, true, false, false, "something other than Zotero is answering"},
 		// Neither reaches a socket's silence: no scheme fails before any dial,
 		// and https against a plain-http server is answered, in plaintext.
