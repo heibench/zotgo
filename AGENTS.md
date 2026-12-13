@@ -45,6 +45,9 @@ standard library; third-party Go modules are confined to the CLI layer
 - `just test` — `go test ./...`
 - `just test-race` — the suite under the race detector
 - `just test-live` — exercise a real, running Zotero (skips when it is absent)
+- `just test-live-version <version>` — download that Zotero, seed it unattended
+  and run the `internal/...` live tests against it (what CI runs)
+- `just seed-sandbox` — build and seed a throwaway Zotero (see below)
 - `just vuln` — `govulncheck`; run it on a current Go, since standard-library
   findings track the toolchain that builds them, not the code
 - `just build` — build the `zot` binary into `./bin`
@@ -57,10 +60,11 @@ Always run `just check` and `just test` before committing. Both must be green.
 
 ### The live suite
 
-Tests behind `//go:build live` talk to a real Zotero. CI runs them against a
-seeded sandbox (see [CI and release](#ci-and-release)); locally, `just test-live`
-runs them against whichever Zotero `ZOTGO_BASE_URL` reaches and skips when none
-answers. They exist because the `httptest` fakes are seeded from shapes *we*
+Tests behind `//go:build live` talk to a real Zotero. CI runs those under
+`internal/` against a seeded sandbox (see [CI and release](#ci-and-release)); the
+two under `cmd/zot` authorize interactively, so they run only locally. Locally,
+`just test-live` runs all of them against `ZOTGO_BASE_URL`, or
+`http://localhost:23119` when it is unset, and skips when nothing answers. They exist because the `httptest` fakes are seeded from shapes *we*
 captured, so they encode our reading of the API and cannot falsify it. The live
 tests decode Zotero's responses independently and compare.
 
@@ -90,9 +94,9 @@ Zotero to the front before an interactive run.
 **Refuse the authorize modal with Deny, never by dismissing it.** In Zotero builds
 without `zotero/zotero@045d520`, closing the modal with Escape or the window's
 close button grants a remembered ("Always Allow") key, because the prompt reports
-a dismissal as its second button and Always Allow sat there. As of 2026-11-18
-that is every 10.0.x release through 10.0.9. A denial test that dismisses the
-modal is testing a grant.
+a dismissal as its second button and Always Allow sat there. Treat a build as
+affected unless you have confirmed it contains that commit. A denial test that
+dismisses the modal is testing a grant.
 
 ### `just seed-sandbox`
 
@@ -129,8 +133,10 @@ anywhere a human is present.
 
 **What it cannot cover.** The live tests that need a real `ZOTGO_API_KEY` for the
 Web API, or a group library, skip against it: groups and web accounts are
-zotero.org concepts and cannot be created locally. Everything else, including the
-write round-trip, runs unattended.
+zotero.org concepts and cannot be created locally. The two `cmd/zot` live tests
+call `Authorize`, which waits on the modal, so an unattended sandbox cannot run
+them either. Everything else under `internal/`, including the write round-trip,
+runs unattended.
 
 ### Use a throwaway profile
 
@@ -234,17 +240,19 @@ Four GitHub Actions workflows live under `.github/workflows/`:
   status check (a repository ruleset on `main`, which also requires the branch
   to be up to date), so a new job goes into `ok`'s `needs:`, not the ruleset.
 - `live.yml` — the live suite against a Zotero that `just test-live-version`
-  downloads, seeds unattended and runs under a virtual display: the current
-  Zotero on every PR and push to `main`, and a matrix of boundary versions
-  weekly and on dispatch. The file says which versions and why. It is not a
+  downloads, seeds unattended and runs under a virtual display: one pinned
+  Zotero version on every PR and push to `main`, and a matrix of boundary
+  versions weekly and on dispatch. The file says which versions and why. It is not a
   required check, so read its result before merging.
 - `docs.yml` — builds the mdBook under `docs/` and publishes it to GitHub Pages
-  on a push to `main` that touches `docs/` or `book.toml`.
+  on a push to `main` that touches `docs/`, `book.toml` or the workflow itself,
+  and on dispatch.
 - `release.yml` — on a `v*.*.*` tag: goreleaser cross-compiles binaries for
   linux/macOS/windows × amd64/arm64 and publishes a GitHub Release with
   checksums, marked as a prerelease when the tag is a semver prerelease.
 
-The Go jobs run through `just`, so they match the local gate.
+The check, test, race and vuln jobs run through `just`, so they match the local
+gate; the snapshot build calls goreleaser's action directly.
 
 ## Pull requests
 
@@ -264,8 +272,13 @@ on `main`: write it as the commit message.
   acceptable for a rune filter like #115, not for a change to parsing or to
   anything that runs a process.
 - **Read before running.** Read the entire diff, and check the file list for
-  anything outside the stated scope — `go.mod`/`go.sum`, `.github/`, network
-  calls, `init()`, build tags — before running it locally. Then run `just check`
+  anything outside the stated scope before running any of it. Running the gate
+  runs the fork's own code, not only its Go: `justfile` recipes are shell,
+  `just check` builds tools from `tools/go.mod` and `tools/go.sum`, and
+  `just setup` points `core.hooksPath` at `.githooks`, so a commit runs the
+  fork's hook. So check `justfile`, `tools/`, `.githooks/`, `go.mod`/`go.sum`,
+  `.github/`, network calls, `init()` and build tags first, and run it in a
+  throwaway clone with no credentials in its environment. Then run `just check`
   and `just test`, revert the fix, and confirm its test fails without it.
 - **Never merge a fork PR on a green check alone.** A `good first issue` label
   draws unsolicited PRs within hours, sometimes several racing for one issue
