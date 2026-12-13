@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"syscall"
 )
 
 // Health is a snapshot of whether zotgo can reach the active endpoint and what
@@ -23,12 +26,18 @@ type Health struct {
 	// ZoteroRunning is true when the ping was answered by Zotero itself: the
 	// response carries X-Zotero-Version, which Zotero 7+ puts on every response.
 	// Unresponsive is true when something accepted the connection but sent no
-	// answer: it timed out or hung up. With neither set and Reachable false,
-	// nothing accepted a connection at all. ZoteroVersion is Zotero's reported
+	// answer: it timed out or hung up. ProbeError holds a failure that is neither
+	// that nor a refused dial, such as an unsupported URL scheme, a TLS mismatch
+	// or an unreachable proxy, which says nothing about what listens at the base
+	// URL. With none of these set and Reachable false, nothing accepted a
+	// connection at all. Proxy is the HTTP proxy the ping went through, as
+	// scheme://host, or empty when it went direct. ZoteroVersion is Zotero's reported
 	// version. LocalAPIEnabled is true when the Local API serves protected routes
 	// rather than 403 "Local API is not enabled".
 	ZoteroRunning   bool
 	Unresponsive    bool
+	ProbeError      string
+	Proxy           string
 	ZoteroVersion   string
 	LocalAPIEnabled bool
 	// ServerID is the Zotero-Server-ID header the Local API returns on every
@@ -82,12 +91,20 @@ func (c *Client) CheckHealth(ctx context.Context) Health {
 func (c *Client) checkLocal(ctx context.Context) Health {
 	h := Health{Endpoint: c.profile}
 
-	// Liveness + version. The connector ping is never gated by any pref. Its
-	// failure is sorted the way every other request is: only a failed dial means
-	// nothing is listening; anything else means something is, and did not answer.
+	// Liveness + version. The connector ping is never gated by any pref. Only a
+	// failed dial means nothing is listening, and only a timeout or a hang-up
+	// means something accepted the connection and did not answer. Any other
+	// failure happened before either could be known, so it is reported as itself.
+	h.Proxy = proxyFor(c.profile.BaseURL)
 	resp, err := c.get(ctx, "/connector/ping")
 	if err != nil {
-		h.Unresponsive = !errors.Is(classifyTransport(ctx, err), ErrZoteroDown)
+		switch {
+		case errors.Is(classifyTransport(ctx, err), ErrZoteroDown):
+		case connectedThenSilent(err):
+			h.Unresponsive = true
+		default:
+			h.ProbeError = err.Error()
+		}
 		return h
 	}
 	h.Reachable = true
@@ -144,4 +161,29 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 		}
 	}
 	return h
+}
+
+// connectedThenSilent reports whether a failed request had a connection that
+// then produced no answer: the client timed out waiting, or the peer hung up.
+func connectedThenSilent(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
+}
+
+// proxyFor returns the proxy a request to baseURL goes through, as
+// scheme://host so no credentials in it are shown, or "" when it goes direct.
+// It reads the same environment http.DefaultTransport does.
+func proxyFor(baseURL string) string {
+	req, err := http.NewRequest(http.MethodGet, baseURL, nil)
+	if err != nil {
+		return ""
+	}
+	u, err := http.ProxyFromEnvironment(req)
+	if err != nil || u == nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }

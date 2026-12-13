@@ -226,8 +226,15 @@ type Health struct {
 	// Reachable is the shared liveness signal: the endpoint answered at all.
 	Reachable bool `json:"reachable"`
 
-	// Local endpoint only.
+	// Local endpoint only. ZoteroRunning means Zotero itself answered the ping
+	// (its response carried X-Zotero-Version), not merely that something did.
+	// Unresponsive means something accepted the connection and sent no answer;
+	// ProbeError carries a failure from before any answer that is neither that
+	// nor a refused connection; Proxy is the proxy the ping went through.
 	ZoteroRunning   *bool  `json:"zoteroRunning,omitempty"`
+	Unresponsive    *bool  `json:"unresponsive,omitempty"`
+	ProbeError      string `json:"probeError,omitempty"`
+	Proxy           string `json:"proxy,omitempty"`
 	ZoteroVersion   string `json:"zoteroVersion,omitempty"`
 	LocalAPIEnabled *bool  `json:"localApiEnabled,omitempty"`
 
@@ -452,8 +459,11 @@ func NewHealth(h zotero.Health) Health {
 		out.KeyValid = &keyValid
 		out.UserID = h.WebUserID
 	} else {
-		running, enabled := h.ZoteroRunning, h.LocalAPIEnabled
+		running, enabled, unresponsive := h.ZoteroRunning, h.LocalAPIEnabled, h.Unresponsive
 		out.ZoteroRunning = &running
+		out.Unresponsive = &unresponsive
+		out.ProbeError = h.ProbeError
+		out.Proxy = h.Proxy
 		out.LocalAPIEnabled = &enabled
 		out.ZoteroVersion = h.ZoteroVersion
 	}

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,21 +66,26 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 		url          string
 		reachable    bool
 		unresponsive bool
+		probeError   bool
 		reason       string
 	}{
-		{"nothing listening", refusedURL, false, false, "nothing accepted a connection"},
-		{"accepts, never answers", listenSilently(t), false, true, "something is listening but did not answer"},
-		{"accepts, hangs up", listenAndHangUp(t), false, true, "something is listening but did not answer"},
-		{"unrelated server, 404", notFound.URL, true, false, "something other than Zotero is answering"},
-		{"200 without X-Zotero-Version", unsigned.URL, true, false, "something other than Zotero is answering"},
+		{"nothing listening", refusedURL, false, false, false, "nothing accepted a connection"},
+		{"accepts, never answers", listenSilently(t), false, true, false, "something is listening but did not answer"},
+		{"accepts, hangs up", listenAndHangUp(t), false, true, false, "something is listening but did not answer"},
+		{"unrelated server, 404", notFound.URL, true, false, false, "something other than Zotero is answering"},
+		{"200 without X-Zotero-Version", unsigned.URL, true, false, false, "something other than Zotero is answering"},
+		// Neither reaches a socket's silence: no scheme fails before any dial,
+		// and https against a plain-http server is answered, in plaintext.
+		{"URL without a scheme", strings.TrimPrefix(refusedURL, "http://"), false, false, true, "the ping failed before anything answered"},
+		{"https to a plain-http server", "https://" + strings.TrimPrefix(notFound.URL, "http://"), false, false, true, "the ping failed before anything answered"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := New(c.url, WithTimeout(200*time.Millisecond)).CheckHealth(context.Background())
 			if h.ZoteroRunning || h.Ready() {
 				t.Fatalf("running=%v ready=%v, want both false: %+v", h.ZoteroRunning, h.Ready(), h)
 			}
-			if h.Reachable != c.reachable || h.Unresponsive != c.unresponsive {
-				t.Errorf("reachable=%v unresponsive=%v, want %v/%v", h.Reachable, h.Unresponsive, c.reachable, c.unresponsive)
+			if h.Reachable != c.reachable || h.Unresponsive != c.unresponsive || (h.ProbeError != "") != c.probeError {
+				t.Errorf("reachable=%v unresponsive=%v probeError=%q, want %v/%v/%v", h.Reachable, h.Unresponsive, h.ProbeError, c.reachable, c.unresponsive, c.probeError)
 			}
 			for _, capability := range h.Capabilities() {
 				if capability.Name == CapabilityRead && capability.Reason != c.reason {

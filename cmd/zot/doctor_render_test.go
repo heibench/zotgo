@@ -43,6 +43,7 @@ func TestRenderHealth_NoTrailingWhitespace(t *testing.T) {
 		{Endpoint: zotero.LocalProfile("http://x")},
 		{Endpoint: zotero.LocalProfile("http://x"), Unresponsive: true},
 		{Endpoint: zotero.LocalProfile("http://x"), Reachable: true},
+		{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "boom", Proxy: "http://p:1"},
 		{Endpoint: zotero.WebProfile("https://api.zotero.org"), Reachable: true, KeyValid: true, WebUserID: 12345},
 		{Endpoint: zotero.WebProfile("https://api.zotero.org"), Reachable: true},
 		{Endpoint: zotero.WebProfile("https://api.zotero.org")},
@@ -129,14 +130,30 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 		t.Errorf("not Zotero: missing status line:\n%s", stranger)
 	}
 
-	// None of the three may claim Zotero's state: only the refused case even
+	failed := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "unsupported protocol scheme"})
+	if !strings.Contains(failed, "The ping failed before anything answered: unsupported protocol scheme") {
+		t.Errorf("probe error: missing status line:\n%s", failed)
+	}
+	if strings.Contains(failed, "Something is listening") || strings.Contains(failed, "Nothing accepted") {
+		t.Errorf("probe error: claims what listens at the URL:\n%s", failed)
+	}
+
+	proxied := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), Reachable: true, Proxy: "http://proxy:3128"})
+	if !strings.Contains(proxied, "through the proxy http://proxy:3128") || !strings.Contains(proxied, "NO_PROXY") {
+		t.Errorf("proxied: missing proxy guidance:\n%s", proxied)
+	}
+	if strings.Contains(stranger, "through the proxy") {
+		t.Errorf("direct: names a proxy that was not used:\n%s", stranger)
+	}
+
+	// None of these may claim Zotero's state: only the refused case even
 	// suggests starting it, and none says it is running.
-	for name, out := range map[string]string{"refused": down, "unresponsive": silent, "not Zotero": stranger} {
+	for name, out := range map[string]string{"refused": down, "unresponsive": silent, "not Zotero": stranger, "probe error": failed} {
 		if strings.Contains(out, "Zotero running") || strings.Contains(out, "Local API disabled") {
 			t.Errorf("%s: reports Zotero's state it never observed:\n%s", name, out)
 		}
 	}
-	if strings.Contains(silent, "Start the desktop app") || strings.Contains(stranger, "Start the desktop app") {
+	if strings.Contains(silent, "Start the desktop app") || strings.Contains(stranger, "Start the desktop app") || strings.Contains(failed, "Start the desktop app") {
 		t.Errorf("start-Zotero advice where something is already listening")
 	}
 

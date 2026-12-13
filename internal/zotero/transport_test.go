@@ -28,6 +28,9 @@ func TestContextCanceled_IsPreserved(t *testing.T) {
 	if errors.Is(err, ErrZoteroDown) {
 		t.Fatalf("cancellation misreported as ErrZoteroDown: %v", err)
 	}
+	if errors.Is(err, ErrTransport) {
+		t.Fatalf("a caller's cancellation misreported as ErrTransport: %v", err)
+	}
 }
 
 // An exceeded deadline must survive as context.DeadlineExceeded.
@@ -47,6 +50,9 @@ func TestContextDeadlineExceeded_IsPreserved(t *testing.T) {
 	}
 	if errors.Is(err, ErrZoteroDown) {
 		t.Fatalf("deadline misreported as ErrZoteroDown: %v", err)
+	}
+	if errors.Is(err, ErrTransport) {
+		t.Fatalf("a caller's deadline misreported as ErrTransport: %v", err)
 	}
 }
 

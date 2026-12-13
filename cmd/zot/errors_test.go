@@ -19,7 +19,7 @@ func TestWriteFriendlyExplainsUnknownOutcome(t *testing.T) {
 
 func TestFriendlyMapsTransportAndRateLimit(t *testing.T) {
 	transport := friendly(fmt.Errorf("get: %w", zotero.ErrTransport)).Error()
-	if !strings.Contains(transport, "lost the connection") {
+	if !strings.Contains(transport, "failed before it answered") || !strings.Contains(transport, "zot doctor") {
 		t.Errorf("transport error not made actionable: %q", transport)
 	}
 

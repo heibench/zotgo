@@ -222,7 +222,7 @@ func friendly(err error) error {
 	case errors.Is(err, zotero.ErrInvalidAPIKey):
 		return reworded{"Zotero rejected the API key — check ZOTGO_API_KEY (run `zot doctor --web`)", err}
 	case errors.Is(err, zotero.ErrTransport):
-		return reworded{"lost the connection to Zotero mid-request — is it still running? (try `zot doctor`)", err}
+		return reworded{"the request to Zotero failed before it answered — run `zot doctor` to see what is listening", err}
 	case isRateLimited(err):
 		return reworded{"Zotero is rate-limiting the request — wait a moment and retry", err}
 	}

@@ -138,6 +138,8 @@ func (h Health) zoteroUnavailable() string {
 		return "something other than Zotero is answering"
 	case h.Unresponsive:
 		return "something is listening but did not answer"
+	case h.ProbeError != "":
+		return "the ping failed before anything answered"
 	default:
 		return "nothing accepted a connection"
 	}

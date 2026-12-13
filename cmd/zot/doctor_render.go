@@ -40,6 +40,9 @@ func renderLocalStatus(w io.Writer, h zotero.Health) {
 	case h.Unresponsive:
 		fmt.Fprintf(w, "  %s Something is listening at %s but did not answer\n", cross, h.Endpoint.BaseURL)
 		return
+	case h.ProbeError != "":
+		fmt.Fprintf(w, "  %s The ping failed before anything answered: %s\n", cross, h.ProbeError)
+		return
 	default:
 		fmt.Fprintf(w, "  %s Nothing accepted a connection at %s\n", cross, h.Endpoint.BaseURL)
 		return
@@ -53,11 +56,20 @@ func renderLocalStatus(w io.Writer, h zotero.Health) {
 }
 
 func renderLocalGuidance(w io.Writer, h zotero.Health) {
+	if h.Proxy != "" && !h.ZoteroRunning {
+		fmt.Fprintf(w, "\nThe ping went through the proxy %s (HTTP_PROXY / HTTPS_PROXY), so the\n", h.Proxy)
+		fmt.Fprint(w, "result above is what the proxy reported. If Zotero is reachable directly, add\n")
+		fmt.Fprint(w, "its host to NO_PROXY.\n")
+	}
 	switch {
 	case h.Reachable && !h.ZoteroRunning:
 		fmt.Fprint(w, "\nA server answered there, but not as Zotero: Zotero marks every response with\n")
-		fmt.Fprint(w, "X-Zotero-Version, and this one had none. Another program has the port, or\n")
-		fmt.Fprint(w, "--url / ZOTGO_BASE_URL points somewhere else.\n")
+		fmt.Fprint(w, "X-Zotero-Version, and this one had none. Another program has the port, a proxy\n")
+		fmt.Fprint(w, "answered for it, or --url / ZOTGO_BASE_URL points somewhere else.\n")
+	case h.ProbeError != "":
+		fmt.Fprint(w, "\nThe request failed before any server answered, so it says nothing about\n")
+		fmt.Fprint(w, "whether Zotero is running. Check the scheme and host in --url / ZOTGO_BASE_URL\n")
+		fmt.Fprint(w, "(Zotero listens on http://localhost:23119 by default), and any proxy above.\n")
 	case h.Unresponsive:
 		fmt.Fprint(w, "\nSomething accepted the connection but sent no answer. Zotero may still be\n")
 		fmt.Fprint(w, "starting or busy; re-run `zot doctor`. If it persists, another program may hold\n")
@@ -68,7 +80,8 @@ func renderLocalGuidance(w io.Writer, h zotero.Health) {
 		fmt.Fprint(w, "  2. Zotero serves a different port (extensions.zotero.httpServer.port,\n")
 		fmt.Fprint(w, "     23119 by default). Point --url or ZOTGO_BASE_URL at it.\n")
 		fmt.Fprint(w, "  3. zot runs where localhost is not Zotero's machine: a container, WSL2, or\n")
-		fmt.Fprint(w, "     another network namespace. Point --url at an address that reaches Zotero.\n")
+		fmt.Fprint(w, "     another network namespace. Point --url at an address that reaches Zotero,\n")
+		fmt.Fprint(w, "     and list that host in NO_PROXY if HTTP_PROXY is set.\n")
 		fmt.Fprint(w, "zotgo talks to a running Zotero over HTTP; it never reads your database directly.\n")
 	case !h.LocalAPIEnabled:
 		fmt.Fprint(w, "\nzotgo reads your library through Zotero's Local API, which is off by default.\n")

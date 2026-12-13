@@ -34,12 +34,18 @@ Planned and outstanding work is tracked in the
   never answered, it says so. If a server answered without Zotero's
   `X-Zotero-Version` header, it says something other than Zotero is answering;
   `zot --json doctor` then reports `zoteroRunning: false` where it used to say
-  `true`. All three still exit `4`.
+  `true`, which is what the field always claimed (`reachable` still says
+  whether anything answered). A failure from before any answer, such as a
+  `--url` with no scheme, a TLS mismatch or a proxy that refuses the
+  connection, is reported as itself rather than as one of those three. When
+  the ping goes through a proxy from `HTTP_PROXY`, doctor names it and points
+  at `NO_PROXY`. `zot --json doctor` gains `unresponsive`, `probeError` and
+  `proxy`. All of these still exit `4`.
 - A request that times out (something accepted the connection and never
-  answered) is now an environment fault, exiting `4` with the "lost the
-  connection" message, rather than exiting `1` with Go's raw "context deadline
-  exceeded". zotgo had treated its own five-second timeout as if the caller had
-  cancelled.
+  answered) is now an environment fault, exiting `4` with a message that points
+  at `zot doctor`, rather than exiting `1` with Go's raw "context deadline
+  exceeded". zotgo had treated its own request timeout (five seconds locally,
+  thirty on the Web API) as if the caller had cancelled.
 
 ## [1.0.0-rc.2] - 2026-11-15
 

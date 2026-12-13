@@ -39,7 +39,13 @@ apply. Served by `server_localAPI.js`.
     the client is in another network namespace (a container, WSL2);
   - the connection is accepted but no response comes (timeout, hang-up) →
     something is listening and not answering, which says nothing either way;
-  - a response without `X-Zotero-Version` → not Zotero, whatever its status.
+  - a response without `X-Zotero-Version` → not Zotero, whatever its status;
+  - any other failure before a response (no URL scheme, a TLS mismatch, a proxy
+    refusing the connection) → reported as itself, since it never reached
+    whatever listens at the address.
+
+  A proxy from `HTTP_PROXY` applies to every address except loopback, so on a
+  non-loopback `--url` each of these describes the proxy, not Zotero.
 
 ### Response envelope
 

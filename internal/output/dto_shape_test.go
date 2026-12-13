@@ -132,6 +132,35 @@ func TestNewHealthLocalShape(t *testing.T) {
 	}
 }
 
+// A script must be able to tell the ways the ping can fail apart without
+// parsing a reason string: refused, silent, failed before an answer, proxied.
+func TestNewHealthLocalPingFailures(t *testing.T) {
+	silent := marshalToMap(t, NewHealth(zotero.Health{
+		Endpoint:     zotero.LocalProfile("http://localhost:23119"),
+		Unresponsive: true,
+		Proxy:        "http://proxy:3128",
+	}))
+	if silent["unresponsive"] != true || silent["proxy"] != "http://proxy:3128" {
+		t.Errorf("unresponsive=%v proxy=%v, want true/http://proxy:3128", silent["unresponsive"], silent["proxy"])
+	}
+	if _, ok := silent["probeError"]; ok {
+		t.Error("probeError present with no probe error")
+	}
+
+	failed := marshalToMap(t, NewHealth(zotero.Health{
+		Endpoint:   zotero.LocalProfile("localhost:23119"),
+		ProbeError: "unsupported protocol scheme",
+	}))
+	if failed["unresponsive"] != false || failed["probeError"] != "unsupported protocol scheme" {
+		t.Errorf("unresponsive=%v probeError=%v", failed["unresponsive"], failed["probeError"])
+	}
+
+	web := marshalToMap(t, NewHealth(zotero.Health{Endpoint: zotero.WebProfile("https://api.zotero.org")}))
+	if _, ok := web["unresponsive"]; ok {
+		t.Error("web health must not carry the local-only unresponsive")
+	}
+}
+
 func TestNewHealthWebShape(t *testing.T) {
 	h := zotero.Health{
 		Endpoint:  zotero.WebProfile("https://api.zotero.org"),
