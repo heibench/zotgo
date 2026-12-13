@@ -228,9 +228,9 @@ type Health struct {
 
 	// Local endpoint only. ZoteroRunning means Zotero itself answered the ping
 	// (its response carried X-Zotero-Version), not merely that something did.
-	// Unresponsive means something accepted the connection and sent no answer;
-	// ProbeError carries a failure from before any answer that is neither that
-	// nor a refused connection; Proxy is the proxy the ping went through.
+	// Unresponsive means something accepted the connection and sent nothing
+	// before the timeout; ProbeError carries any other failure that is not a
+	// refused connection; Proxy is the proxy the ping went through.
 	ZoteroRunning   *bool  `json:"zoteroRunning,omitempty"`
 	Unresponsive    *bool  `json:"unresponsive,omitempty"`
 	ProbeError      string `json:"probeError,omitempty"`

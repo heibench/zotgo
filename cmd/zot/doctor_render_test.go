@@ -131,7 +131,7 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 	}
 
 	failed := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), ProbeError: "unsupported protocol scheme"})
-	if !strings.Contains(failed, "The ping failed before anything answered: unsupported protocol scheme") {
+	if !strings.Contains(failed, "The ping failed: unsupported protocol scheme") {
 		t.Errorf("probe error: missing status line:\n%s", failed)
 	}
 	if strings.Contains(failed, "Something is listening") || strings.Contains(failed, "Nothing accepted") {
@@ -143,7 +143,8 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 		t.Errorf("proxied: missing proxy guidance:\n%s", proxied)
 	}
 	silentProxy := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), Unresponsive: true, Proxy: "http://proxy:3128"})
-	if !strings.Contains(silentProxy, "The proxy http://proxy:3128 accepted the connection but did not answer") || strings.Contains(silentProxy, "Something is listening at http://x") {
+	if !strings.Contains(silentProxy, "The proxy http://proxy:3128 accepted the connection but did not answer") || strings.Contains(silentProxy, "Something is listening at http://x") ||
+		!strings.Contains(silentProxy, "The proxy may be unable to reach Zotero") || strings.Contains(silentProxy, "Zotero may still be") {
 		t.Errorf("silent proxy: blames the Zotero URL or omits the proxy:\n%s", silentProxy)
 	}
 	if strings.Contains(stranger, "through the proxy") {

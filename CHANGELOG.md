@@ -30,13 +30,14 @@ Planned and outstanding work is tracked in the
   HTTP answer. It now sorts the ping by what is known to have happened. If the
   connection was refused, it lists the causes in order: Zotero not running,
   Zotero on another port, or `zot` in a container or other network namespace
-  where `localhost` is not Zotero's machine. If a connection was made, no TLS
-  handshake was rejected, and no answer came, it says something is listening
-  and did not answer, or names the proxy that did not. If a server answered
+  where `localhost` is not Zotero's machine. If a connection was made and not
+  one byte came back before the timeout, it says something is listening and did
+  not answer, or names the proxy that did not. If a server answered
   without Zotero's `X-Zotero-Version` header, it says something other than
   Zotero is answering. Any other failure, such as
-  a dial that timed out, a DNS failure, a `--url` with no scheme, a rejected TLS
-  handshake or a proxy refusing the connection, is reported with its error.
+  a dial that timed out, a DNS failure, a hang-up, a `--url` with no scheme, a
+  rejected TLS handshake, a response that is not HTTP or a proxy refusing, is
+  reported with its error.
   When the ping goes through a proxy from `HTTP_PROXY`, doctor names it and
   points at `NO_PROXY`. All of these still exit `4`.
 - **Changed meaning, without a schema bump.** `zot --json doctor` reports

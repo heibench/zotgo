@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -48,6 +49,63 @@ func listenAndHangUp(t *testing.T) string {
 	return "http://" + ln.Addr().String()
 }
 
+// listenAndSay returns the address of a socket that writes reply to each
+// connection and closes it.
+func listenAndSay(t *testing.T, reply string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte(reply))
+			conn.Close()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// listenAndSayThenHold returns the address of a socket that writes reply to
+// each connection and then holds it open without another byte.
+func listenAndSayThenHold(t *testing.T, reply string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	var (
+		mu   sync.Mutex
+		held []net.Conn
+	)
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			c.Close()
+		}
+	})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte(reply))
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
 // The three ways the ping can fail to find Zotero, from #151, each against a
 // real stand-in. None of them is "Zotero not running" unless nothing accepted
 // the connection, and none of them is "Zotero running".
@@ -73,19 +131,33 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 		probeError   bool
 		reason       string
 	}{
-		{"nothing listening", refusedURL, false, false, false, "nothing accepted a connection"},
+		// Its address is taken in the loop, after every stand-in below is
+		// listening: a port closed here could be handed to one of them.
+		{"nothing listening", "", false, false, false, "nothing accepted a connection"},
 		{"accepts, never answers", listenSilently(t), false, true, false, "something is listening but did not answer"},
-		{"accepts, hangs up", listenAndHangUp(t), false, true, false, "something is listening but did not answer"},
+		// A hang-up is reported with its error, not as unresponsive: it surfaces
+		// as EOF, a failed read or "server closed idle connection" by timing.
+		{"accepts, hangs up", listenAndHangUp(t), false, false, true, "the ping failed"},
 		// A TLS handshake the peer never answers is a peer that did not answer,
 		// not a rejected handshake.
 		{"https, never answers", "https://" + strings.TrimPrefix(listenSilently(t), "http://"), false, true, false, "something is listening but did not answer"},
+		// A peer that answers with bytes that are not HTTP did answer.
+		{"answers with non-HTTP bytes", listenAndSay(t, "garbage\r\n\r\n"), false, false, true, "the ping failed"},
+		// Nor did one that sent part of a response and then stalled: its timeout
+		// follows an answer, so it is not silence.
+		{"answers partly, then stalls", listenAndSayThenHold(t, "HTTP/1.1 200 OK\r\n"), false, false, true, "the ping failed"},
 		{"unrelated server, 404", notFound.URL, true, false, false, "something other than Zotero is answering"},
 		{"200 without X-Zotero-Version", unsigned.URL, true, false, false, "something other than Zotero is answering"},
 		// Neither reaches a socket's silence: no scheme fails before any dial,
 		// and https against a plain-http server is answered, in plaintext.
-		{"URL without a scheme", strings.TrimPrefix(refusedURL, "http://"), false, false, true, "the ping failed before anything answered"},
-		{"https to a plain-http server", "https://" + strings.TrimPrefix(notFound.URL, "http://"), false, false, true, "the ping failed before anything answered"},
+		{"URL without a scheme", strings.TrimPrefix(refusedURL, "http://"), false, false, true, "the ping failed"},
+		{"https to a plain-http server", "https://" + strings.TrimPrefix(notFound.URL, "http://"), false, false, true, "the ping failed"},
 	} {
+		if c.url == "" {
+			closed := httptest.NewServer(http.NewServeMux())
+			c.url = closed.URL
+			closed.Close()
+		}
 		t.Run(c.name, func(t *testing.T) {
 			h := New(c.url, WithTimeout(200*time.Millisecond)).CheckHealth(context.Background())
 			if h.ZoteroRunning || h.Ready() {
@@ -143,24 +215,26 @@ func TestClassifyPing(t *testing.T) {
 	for _, c := range []struct {
 		name               string
 		err                error
-		connected, proxied bool
+		silent, proxied    bool
 		unresponsive, pErr bool
 	}{
 		{"refused, direct", refused, false, false, false, false},
 		{"refused by a proxy", refused, false, true, false, true},
 		{"dial timed out, SYNs dropped", dialTimeout, false, false, false, true},
 		{"DNS failure", dns, false, false, false, true},
-		{"connected, then timed out", dialTimeout, true, false, true, false},
-		{"connected, then reset", reset, true, false, true, false},
-		{"connected, then EOF", io.EOF, true, false, true, false},
-		// What a peer that closes before reading looks like when the transport
-		// notices first; it was misread as a probe error by an error-type rule.
-		{"connected, then closed as idle", errors.New("http: server closed idle connection"), true, false, true, false},
-		// The caller passes connected=false when the TLS handshake failed.
-		{"TLS handshake failed", errors.New("tls: first record does not look like a TLS handshake"), false, false, false, true},
+		{"connected, silent until the timeout", dialTimeout, true, false, true, false},
+		{"silent proxy until the timeout", dialTimeout, true, true, true, false},
+		// Hang-ups take several forms by timing, so none of them is unresponsive.
+		{"connected, then reset", reset, true, false, false, true},
+		{"connected, then EOF", io.EOF, true, false, false, true},
+		{"connected, then closed as idle", errors.New("http: server closed idle connection"), true, false, false, true},
+		// A peer or proxy that sent something is not silent (the caller sees the
+		// first byte), so even its timeout is reported with its error.
+		{"answered, then timed out", dialTimeout, false, false, false, true},
+		{"proxy refused CONNECT", errors.New("Forbidden"), false, true, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			unresponsive, probeError := classifyPing(c.err, c.connected, c.proxied)
+			unresponsive, probeError := classifyPing(c.err, c.silent, c.proxied)
 			if unresponsive != c.unresponsive || (probeError != "") != c.pErr {
 				t.Errorf("unresponsive=%v probeError=%q, want %v/%v", unresponsive, probeError, c.unresponsive, c.pErr)
 			}

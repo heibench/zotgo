@@ -2,8 +2,9 @@ package zotero
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"sync/atomic"
@@ -24,11 +25,11 @@ type Health struct {
 	//
 	// ZoteroRunning is true when the ping was answered by Zotero itself: the
 	// response carries X-Zotero-Version, which Zotero 7+ puts on every response.
-	// Unresponsive is true when something accepted the connection but sent no
-	// answer: it timed out or hung up. ProbeError holds a failure that is neither
-	// that nor a refused dial, such as an unsupported URL scheme, a TLS mismatch
-	// or an unreachable proxy, which says nothing about what listens at the base
-	// URL. With none of these set and Reachable false, nothing accepted a
+	// Unresponsive is true when something accepted the connection and sent not
+	// one byte before the client timed out. ProbeError holds any failure that is
+	// neither that nor a refused dial, such as a hang-up, an unsupported URL
+	// scheme, a rejected TLS handshake, a response that is not HTTP or a proxy
+	// refusing, reported with its error text. With none of these set and Reachable false, nothing accepted a
 	// connection at all. Proxy is the HTTP proxy the ping went through, as
 	// scheme://host, or empty when it went direct. ZoteroVersion is Zotero's reported
 	// version. LocalAPIEnabled is true when the Local API serves protected routes
@@ -91,30 +92,25 @@ func (c *Client) checkLocal(ctx context.Context) Health {
 	h := Health{Endpoint: c.profile}
 
 	// Liveness + version. The connector ping is never gated by any pref. Its
-	// failure is sorted by what is known to have happened, not by the error's
-	// type, since one outcome can surface as several errors depending on timing:
-	// a refused connection with no proxy in between means nothing is listening;
-	// a connection made, with no TLS handshake rejected, and no response after it
-	// means something is listening and did not answer. Anything else (a dial
-	// that timed out, a DNS failure, a failed TLS handshake, a proxy refusing) is
-	// reported as itself.
+	// failure makes only the two claims that are deterministic: a refused
+	// connection with no proxy in between means nothing is listening, and a
+	// connection made with not one byte back before the client's timeout means
+	// something is listening and did not answer. Every other failure (a dial that
+	// timed out, a DNS failure, a hang-up, a rejected TLS handshake, a response
+	// that is not HTTP, a proxy refusing) is reported with its own error.
 	h.Proxy = proxyFor(c.profile.BaseURL)
-	var connected, tlsFailed atomic.Bool
+	var connected, answered atomic.Bool
 	trace := &httptrace.ClientTrace{
 		ConnectDone: func(_, _ string, err error) {
 			if err == nil {
 				connected.Store(true)
 			}
 		},
-		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
-			if err != nil {
-				tlsFailed.Store(true)
-			}
-		},
+		GotFirstResponseByte: func() { answered.Store(true) },
 	}
 	resp, err := c.get(httptrace.WithClientTrace(ctx, trace), "/connector/ping")
 	if err != nil {
-		h.Unresponsive, h.ProbeError = classifyPing(err, connected.Load() && !tlsFailed.Load(), h.Proxy != "")
+		h.Unresponsive, h.ProbeError = classifyPing(err, connected.Load() && !answered.Load(), h.Proxy != "")
 		return h
 	}
 	h.Reachable = true
@@ -173,17 +169,18 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 	return h
 }
 
-// classifyPing sorts a failed ping. A refused dial with no proxy in between is
-// the only proof that nothing listens (both results zero). A connection made,
-// with no TLS handshake rejected, and then no response is unresponsive,
-// whatever error the transport reported: a peer that closes may surface as EOF,
-// a failed read or "server closed idle connection" depending on timing.
-// Anything else is a probe error, reported with its text.
-func classifyPing(err error, connected, proxied bool) (unresponsive bool, probeError string) {
+// classifyPing sorts a failed ping. silent is true when a connection was made
+// and no byte came back. A refused dial with no proxy in between is the only
+// proof that nothing listens (both results zero); a silent connection that
+// ended in a timeout is unresponsive. A hang-up is not counted as unresponsive:
+// it surfaces as several different errors depending on timing, so it is
+// reported with its text, like every other failure.
+func classifyPing(err error, silent, proxied bool) (unresponsive bool, probeError string) {
+	var ne net.Error
 	switch {
-	case !connected && !proxied && isRefused(err):
+	case !silent && !proxied && isRefused(err):
 		return false, ""
-	case connected:
+	case silent && errors.As(err, &ne) && ne.Timeout():
 		return true, ""
 	default:
 		return false, err.Error()

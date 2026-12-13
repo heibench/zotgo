@@ -38,19 +38,19 @@ apply. Served by `server_localAPI.js`.
     at that address: Zotero is not running, serves another port
     (`extensions.zotero.httpServer.port`), or the client is in another network
     namespace (a container, WSL2);
-  - a connection is made, no TLS handshake is rejected, and no response
-    comes → something is listening and not answering, which says nothing
-    either way (through a proxy, that something is the proxy);
+  - a connection is made and not one byte comes back before the timeout →
+    something is listening and not answering, which says nothing either way
+    (through a proxy, that something is the proxy);
   - a response without `X-Zotero-Version` → not Zotero, whatever its status;
-  - any other failure before a response (a dial that times out because packets
-    are dropped, a DNS failure, no URL scheme, a rejected TLS handshake, a proxy
-    refusing the connection) → reported as itself, since it shows nothing about
-    what listens at the address.
+  - any other failure (a dial that times out because packets are dropped, a DNS
+    failure, a hang-up, no URL scheme, a rejected TLS handshake, a response that
+    is not HTTP, a proxy refusing) → reported with its error.
 
-  Whether a connection was made is observed (`httptrace`), not inferred from
-  the error's type: a dial that times out and a request that times out look
-  alike, and a peer that closes surfaces as different errors depending on
-  timing.
+  Only those first two claims are made because only they are deterministic.
+  Whether a connection was made and whether any byte came back are observed
+  (`httptrace`), not inferred from the error: a dial that times out and a
+  request that times out carry the same error type, and a hang-up surfaces as
+  EOF, a reset or "server closed idle connection" depending on timing.
 
   A proxy from `HTTP_PROXY` applies to every address except loopback, so on a
   non-loopback `--url` each of these describes the proxy, not Zotero.

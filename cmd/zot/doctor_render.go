@@ -44,7 +44,7 @@ func renderLocalStatus(w io.Writer, h zotero.Health) {
 		fmt.Fprintf(w, "  %s Something is listening at %s but did not answer\n", cross, h.Endpoint.BaseURL)
 		return
 	case h.ProbeError != "":
-		fmt.Fprintf(w, "  %s The ping failed before anything answered: %s\n", cross, h.ProbeError)
+		fmt.Fprintf(w, "  %s The ping failed: %s\n", cross, h.ProbeError)
 		return
 	default:
 		fmt.Fprintf(w, "  %s Nothing accepted a connection at %s\n", cross, h.Endpoint.BaseURL)
@@ -70,8 +70,8 @@ func renderLocalGuidance(w io.Writer, h zotero.Health) {
 		fmt.Fprint(w, "X-Zotero-Version, and this one had none. Another program has the port, a proxy\n")
 		fmt.Fprint(w, "answered for it, or --url / ZOTGO_BASE_URL points somewhere else.\n")
 	case h.ProbeError != "":
-		fmt.Fprint(w, "\nThe request failed before any server answered, so it says nothing about\n")
-		fmt.Fprint(w, "whether Zotero is running. Check the scheme and host in --url / ZOTGO_BASE_URL\n")
+		fmt.Fprint(w, "\nThe ping got no HTTP answer, so it says nothing about whether Zotero is\n")
+		fmt.Fprint(w, "running. Check the scheme and host in --url / ZOTGO_BASE_URL\n")
 		fmt.Fprint(w, "(Zotero listens on http://localhost:23119 by default), that the host resolves,\n")
 		fmt.Fprint(w, "and that no firewall drops the connection.\n")
 	case h.Unresponsive && h.Proxy != "":
