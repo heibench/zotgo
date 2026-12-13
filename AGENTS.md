@@ -272,8 +272,9 @@ on `main`: write it as the commit message.
   before. Until approval the only checks are whatever installed apps report, so
   read the check names, not the count. A green `ok` means the PR's own checks
   passed, not the repository's: a `pull_request` run uses the PR's workflow
-  files, `justfile` and `tools/`, and the ruleset matches `ok` by name. It
-  stands for this repository's gate only when the PR leaves all three alone.
+  files, `justfile`, `tools/` and `.goreleaser.yaml`, and the ruleset matches
+  `ok` by name. It stands for this repository's gate only when the PR leaves
+  all four alone.
 - **Do not count on code scanning for fork code.** CodeQL's default setup has
   analyzed same-repo PRs (#141) but not fork heads (#115 and #123 ran CI with no
   `Analyze` run), so fork code is first scanned on `main`, after merge. That is
@@ -286,8 +287,9 @@ on `main`: write it as the commit message.
   `.goreleaser.yaml` hooks run in the snapshot build and `live.yml` runs
   `internal/devtool/seedsandbox`. `just setup` sets `core.hooksPath` to the
   relative `.githooks`, so in any clone where it ever ran, checking out or
-  committing on a fork branch runs any hook that branch adds. Check those,
-  `go.mod`/`go.sum`, `.github/`, network calls, `init()` and build tags first.
+  committing on a fork branch runs any hook that branch adds or changes. Check
+  those, `.githooks/`, `go.mod`/`go.sum`, `.github/`, network calls, `init()`
+  and build tags first.
 - **Run it where it cannot reach your library.** A fresh clone is not isolation:
   it shares your home directory and loopback. Any `_test.go` can read the whole
   library from a Zotero on `localhost:23119`, since Local API reads need no key,
