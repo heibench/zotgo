@@ -6,11 +6,12 @@ import (
 )
 
 var (
-	// ErrZoteroDown means the endpoint refused a connection: nothing is
-	// listening, so Zotero is not running.
+	// ErrZoteroDown means the dial failed: the connection was refused, or the
+	// host could not be reached or resolved. Nothing was reached at the address.
 	ErrZoteroDown = errors.New("zotero is not running")
-	// ErrTransport means the request failed after a connection was established.
-	// Zotero may well be running; the exchange itself broke.
+	// ErrTransport means the request failed after the dial: no response came,
+	// the exchange broke, or a TLS or proxy step failed. Zotero may well be
+	// running.
 	ErrTransport = errors.New("zotero request failed")
 	// ErrBadPagination means Zotero advertised a rel="next" cursor that cannot
 	// be followed: no start offset, an unparseable one, or one that does not
@@ -54,9 +55,10 @@ var (
 	// the Zotero-Server-ID no longer matches, or the library changed since the
 	// version the write was based on.
 	ErrPreconditionFailed = errors.New("zotero write precondition failed")
-	// ErrWriteOutcomeUnknown means Zotero accepted a mutating request but its
-	// successful response could not be decoded, so the created object's key is
-	// unavailable and retrying might duplicate data.
+	// ErrWriteOutcomeUnknown means a mutating request reached Zotero but no
+	// usable response came back: a successful response could not be decoded, or
+	// none arrived after the request was sent. The write may have landed, so
+	// retrying might duplicate data.
 	ErrWriteOutcomeUnknown = errors.New("zotero write outcome is unknown")
 )
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 // writeTestClient is New with an allow-all WriteAuthorizer installed, for tests
@@ -532,5 +533,84 @@ func TestDeleteTags_JoinsNamesWithDoublePipe(t *testing.T) {
 	}
 	if gotVer != "6" {
 		t.Errorf("version = %q, want 6", gotVer)
+	}
+}
+
+// A write that was fully sent and then got no response may have landed, so it
+// is an unknown outcome, not a transport fault a caller would retry.
+func TestWriteRequest_SentThenSilentIsOutcomeUnknown(t *testing.T) {
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Zotero-Server-ID", "srv")
+		_, _ = w.Write([]byte("{}"))
+	})
+	mux.HandleFunc("/api/users/0/items", func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		<-release
+	})
+	srv := httptest.NewServer(mux)
+	defer func() { close(release); srv.Close() }()
+
+	c := writeTestClient(srv.URL, WithTimeout(150*time.Millisecond))
+	c.SetLocalKey("K")
+	_, err := c.CreateItems(context.Background(), OpItemCreate, UserLibrary(), []json.RawMessage{json.RawMessage(`{"itemType":"book"}`)})
+	if !errors.Is(err, ErrWriteOutcomeUnknown) {
+		t.Fatalf("err = %v, want ErrWriteOutcomeUnknown", err)
+	}
+	if errors.Is(err, ErrTransport) {
+		t.Errorf("a sent write reported as ErrTransport, which reads as safe to retry: %v", err)
+	}
+}
+
+// A write that never reached Zotero did not land, so it stays an environment
+// fault rather than an unknown outcome.
+func TestWriteRequest_RefusedIsNotOutcomeUnknown(t *testing.T) {
+	srv := httptest.NewServer(http.NewServeMux())
+	url := srv.URL
+	srv.Close()
+
+	c := writeTestClient(url)
+	c.SetLocalKey("K")
+	_, err := c.CreateItems(context.Background(), OpItemCreate, UserLibrary(), []json.RawMessage{json.RawMessage(`{"itemType":"book"}`)})
+	if errors.Is(err, ErrWriteOutcomeUnknown) {
+		t.Errorf("a write that never connected reported as an unknown outcome: %v", err)
+	}
+}
+
+// A write that failed before its request was sent (here a TLS handshake
+// against a plain-HTTP server) cannot have landed, so it stays ErrTransport.
+func TestWriteRequest_FailedBeforeSendIsTransport(t *testing.T) {
+	srv := httptest.NewServer(http.NewServeMux())
+	defer srv.Close()
+
+	c := writeTestClient("https://" + strings.TrimPrefix(srv.URL, "http://"))
+	c.SetLocalKey("K")
+	c.serverID = "srv" // skip the bootstrap GET, so the write itself is what fails
+	_, err := c.CreateItems(context.Background(), OpItemCreate, UserLibrary(), []json.RawMessage{json.RawMessage(`{"itemType":"book"}`)})
+	if !errors.Is(err, ErrTransport) || errors.Is(err, ErrWriteOutcomeUnknown) {
+		t.Errorf("err = %v, want ErrTransport and not ErrWriteOutcomeUnknown", err)
+	}
+}
+
+// The authorize request changes no library, so an unanswered prompt is a
+// transport fault, safe to retry, never "the write may have succeeded".
+func TestWriteRequest_UnansweredAuthorizeIsNotOutcomeUnknown(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		<-release
+	}))
+	defer func() { close(release); srv.Close() }()
+
+	c := writeTestClient(srv.URL)
+	c.serverID = "srv"
+	_, _, err := c.writeRequest(context.Background(), http.MethodPost, "/api/local/authorize", writeOptions{
+		body:    []byte(`{"name":"test"}`),
+		keyless: true,
+		timeout: 150 * time.Millisecond,
+	})
+	if errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, ErrTransport) {
+		t.Errorf("err = %v, want ErrTransport and not ErrWriteOutcomeUnknown", err)
 	}
 }

@@ -15,11 +15,15 @@ func TestWriteFriendlyExplainsUnknownOutcome(t *testing.T) {
 	if !strings.Contains(msg, "may have succeeded") || !strings.Contains(msg, "duplicate") {
 		t.Errorf("unknown-outcome message is not actionable: %q", msg)
 	}
+	// The cause tells a timeout from an undecodable response, so it must survive.
+	if !strings.Contains(msg, "reading write response") || !errors.Is(got, zotero.ErrWriteOutcomeUnknown) {
+		t.Errorf("unknown-outcome message dropped its cause or sentinel: %q", msg)
+	}
 }
 
 func TestFriendlyMapsTransportAndRateLimit(t *testing.T) {
 	transport := friendly(fmt.Errorf("get: %w", zotero.ErrTransport)).Error()
-	if !strings.Contains(transport, "lost the connection") {
+	if !strings.Contains(transport, "failed before it answered") || !strings.Contains(transport, "zot doctor") {
 		t.Errorf("transport error not made actionable: %q", transport)
 	}
 

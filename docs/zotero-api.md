@@ -32,7 +32,30 @@ apply. Served by `server_localAPI.js`.
   `403 text/plain "Local API is not enabled"`. zotgo must detect this exact
   case and tell the user how to enable it (Settings → Advanced → "Allow other
   applications on this computer to communicate with Zotero" + Local API).
-- Connection refused → Zotero not running.
+- Liveness is `GET /connector/ping`, never gated by a pref. Zotero answers `200`
+  and puts `X-Zotero-Version` on every response it sends. So:
+  - the connection is refused, with no proxy in between → nothing is listening
+    at that address: Zotero is not running, serves another port
+    (`extensions.zotero.httpServer.port`), or the client is in another network
+    namespace (a container, WSL2);
+  - a connection is made and no HTTP response byte comes back before the
+    timeout → something is listening and not answering, which says nothing
+    either way (through a proxy, it may be the proxy or what it relays to);
+  - a response without `X-Zotero-Version` → not Zotero, whatever its status;
+  - any other failure (a dial that times out because packets are dropped, a DNS
+    failure, a hang-up, no URL scheme, a rejected TLS handshake, a response that
+    is not HTTP, a proxy refusing) → reported with its error.
+
+  Only those first two claims are made because only they are deterministic.
+  The ping does not follow redirects, so a redirect is an answer from the
+  address asked, not a failure at the address it names. Whether a connection
+  was made and whether any HTTP response byte came back are observed
+  (`httptrace`), not inferred from the error: a dial that times out and a
+  request that times out carry the same error type, and a hang-up surfaces as
+  EOF, a reset or "server closed idle connection" depending on timing.
+
+  A proxy from `HTTP_PROXY` applies to every address except loopback, so on a
+  non-loopback `--url` each of these describes the proxy, not Zotero.
 
 ### Response envelope
 

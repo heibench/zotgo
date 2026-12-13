@@ -23,6 +23,40 @@ Planned and outstanding work is tracked in the
   write that comes back `partial` or `failed`, still exits `1`. A mistyped
   flag no longer prints the full help text after the error.
 
+### Fixed
+
+- `zot doctor` says what its ping found instead of guessing (#151). It used to
+  report "Zotero not running" for any failed ping and "Zotero running" for any
+  HTTP answer. It now sorts the ping by what is known to have happened. If the
+  connection was refused, it lists the causes in order: Zotero not running,
+  Zotero on another port, or `zot` in a container or other network namespace
+  where `localhost` is not Zotero's machine. If a connection was made and no
+  HTTP response came back before the timeout, it says something is listening
+  and did not answer, or that no answer came through the proxy. The ping no
+  longer follows redirects, so a redirect reads as an answer from something
+  other than Zotero. If a server answered
+  without Zotero's `X-Zotero-Version` header, it says something other than
+  Zotero is answering. Any other failure, such as
+  a dial that timed out, a DNS failure, a hang-up, a `--url` with no scheme, a
+  rejected TLS handshake, a response that is not HTTP or a proxy refusing, is
+  reported with its error.
+  When the ping goes through a proxy from `HTTP_PROXY`, doctor names it and
+  points at `NO_PROXY`. All of these still exit `4`.
+- **Changed meaning, without a schema bump.** `zot --json doctor` reports
+  `zoteroRunning: false` when a server other than Zotero answers; it used to be
+  `true`, and the field was documented as "the Connector HTTP server accepted a
+  connection". It now means Zotero itself answered, and `reachable` still says
+  whether anything did. A script that read `zoteroRunning` as "something
+  answered" should read `reachable`. `zot --json doctor` also gains
+  `unresponsive`, `probeError` and `proxy`.
+- A request that times out after connecting is now an environment fault,
+  exiting `4` with a message that points at `zot doctor`, rather than exiting
+  `1` with Go's raw "context deadline exceeded". zotgo had treated its own
+  request timeout (five seconds locally, thirty on the Web API) as if the caller
+  had cancelled. A write that was sent and got no response instead reports
+  that it may have succeeded, since a retry could duplicate it, and exits `1`
+  like any write whose outcome is unknown.
+
 ## [1.0.0-rc.2] - 2026-11-15
 
 The second release candidate, and the first from heibench/zotgo. It adds

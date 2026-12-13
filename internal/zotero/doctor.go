@@ -3,7 +3,11 @@ package zotero
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 )
 
 // Health is a snapshot of whether zotgo can reach the active endpoint and what
@@ -12,17 +16,31 @@ import (
 type Health struct {
 	// Endpoint identifies what was probed: its kind and address.
 	Endpoint Profile
-	// Reachable is the liveness signal both endpoints share: the local Connector
-	// accepted a connection, or the Web API answered at all (even to reject a key).
+	// Reachable is the liveness signal both endpoints share: something at the base
+	// URL answered over HTTP — locally the connector ping got a response, on the
+	// Web API any response (even one rejecting the key).
 	Reachable bool
 
 	// Local endpoint only.
 	//
-	// ZoteroRunning is true when the Connector HTTP server accepted a connection
-	// (Zotero 7+ is running). ZoteroVersion is its reported version.
-	// LocalAPIEnabled is true when the Local API serves protected routes rather
-	// than 403 "Local API is not enabled".
+	// ZoteroRunning is true when the ping was answered by Zotero itself: the
+	// response carries X-Zotero-Version, which Zotero 7+ puts on every response.
+	// Unresponsive is true when something accepted the connection and no HTTP
+	// response byte came back before the client timed out. ProbeError holds any
+	// failure that is neither that nor a refused dial, such as a hang-up, an
+	// unsupported URL scheme, a rejected TLS handshake, a response that is not
+	// HTTP or a proxy refusing, reported with its error text. Connected records
+	// whether the ping's connection was made, so a probe error can say whether
+	// anything was reached. With none of these set and Reachable false, nothing accepted a
+	// connection at all. Proxy is the HTTP proxy the ping went through, as
+	// scheme://host, or empty when it went direct. ZoteroVersion is Zotero's reported
+	// version. LocalAPIEnabled is true when the Local API serves protected routes
+	// rather than 403 "Local API is not enabled".
 	ZoteroRunning   bool
+	Unresponsive    bool
+	ProbeError      string
+	Connected       bool
+	Proxy           string
 	ZoteroVersion   string
 	LocalAPIEnabled bool
 	// ServerID is the Zotero-Server-ID header the Local API returns on every
@@ -76,16 +94,49 @@ func (c *Client) CheckHealth(ctx context.Context) Health {
 func (c *Client) checkLocal(ctx context.Context) Health {
 	h := Health{Endpoint: c.profile}
 
-	// Liveness + version. The connector ping is never gated by any pref, so a
-	// refused connection is the authoritative "Zotero is not running" signal.
-	resp, err := c.get(ctx, "/connector/ping")
+	// Liveness + version. The connector ping is never gated by any pref. Its
+	// failure makes only the two claims that are deterministic: a refused
+	// connection with no proxy in between means nothing is listening, and a
+	// connection made with no HTTP response byte back before the client's timeout
+	// means something is listening and did not answer. The ping does not follow
+	// redirects: a redirect is an answer, and following one would put a second
+	// address's failure under the first's name. Every other failure (a dial that
+	// timed out, a DNS failure, a hang-up, a rejected TLS handshake, a response
+	// that is not HTTP, a proxy refusing) is reported with its own error.
+	h.Proxy = proxyFor(c.profile.BaseURL)
+	var connected, answered atomic.Bool
+	trace := &httptrace.ClientTrace{
+		ConnectDone: func(_, _ string, err error) {
+			if err == nil {
+				connected.Store(true)
+			}
+		},
+		GotFirstResponseByte: func() { answered.Store(true) },
+	}
+	ping := *c.http
+	ping.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, c.profile.BaseURL+"/connector/ping", nil)
 	if err != nil {
+		h.ProbeError = err.Error()
 		return h
 	}
-	h.ZoteroRunning = true
+	req.Header.Set("Zotero-API-Version", "3")
+	c.auth.authorize(req)
+	resp, err := ping.Do(req)
+	if err != nil {
+		h.Connected = connected.Load()
+		h.Unresponsive, h.ProbeError = classifyPing(err, h.Connected && !answered.Load(), h.Proxy != "")
+		return h
+	}
 	h.Reachable = true
 	h.ZoteroVersion = resp.Header.Get("X-Zotero-Version")
 	resp.Body.Close()
+	if h.ZoteroVersion == "" {
+		// Something answered, but not as Zotero: Zotero puts X-Zotero-Version on
+		// every response it sends, whatever the status.
+		return h
+	}
+	h.ZoteroRunning = true
 
 	// Local API enabled? A protected route 403s when httpServer.localAPI is off.
 	resp, err = c.get(ctx, "/api/users/0/items?limit=1")
@@ -102,9 +153,6 @@ func (c *Client) checkLocal(ctx context.Context) Health {
 		h.ServerID = resp.Header.Get("Zotero-Server-ID")
 	case http.StatusForbidden:
 		h.LocalAPIEnabled = false
-	}
-	if h.ZoteroVersion == "" {
-		h.ZoteroVersion = resp.Header.Get("X-Zotero-Version")
 	}
 	return h
 }
@@ -134,4 +182,37 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 		}
 	}
 	return h
+}
+
+// classifyPing sorts a failed ping. silent is true when a connection was made
+// and no HTTP response byte came back. A refused dial with no proxy in between is the only
+// proof that nothing listens (both results zero); a silent connection that
+// ended in a timeout is unresponsive. A hang-up is not counted as unresponsive:
+// it surfaces as several different errors depending on timing, so it is
+// reported with its text, like every other failure.
+func classifyPing(err error, silent, proxied bool) (unresponsive bool, probeError string) {
+	var ne net.Error
+	switch {
+	case !proxied && isRefused(err):
+		return false, ""
+	case silent && errors.As(err, &ne) && ne.Timeout():
+		return true, ""
+	default:
+		return false, err.Error()
+	}
+}
+
+// proxyFor returns the proxy a request to baseURL goes through, as
+// scheme://host so no credentials in it are shown, or "" when it goes direct.
+// It reads the same environment http.DefaultTransport does.
+func proxyFor(baseURL string) string {
+	req, err := http.NewRequest(http.MethodGet, baseURL, nil)
+	if err != nil {
+		return ""
+	}
+	u, err := http.ProxyFromEnvironment(req)
+	if err != nil || u == nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
