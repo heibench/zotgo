@@ -76,6 +76,9 @@ func TestCheckHealth_PingClassification(t *testing.T) {
 		{"nothing listening", refusedURL, false, false, false, "nothing accepted a connection"},
 		{"accepts, never answers", listenSilently(t), false, true, false, "something is listening but did not answer"},
 		{"accepts, hangs up", listenAndHangUp(t), false, true, false, "something is listening but did not answer"},
+		// A TLS handshake the peer never answers is a peer that did not answer,
+		// not a rejected handshake.
+		{"https, never answers", "https://" + strings.TrimPrefix(listenSilently(t), "http://"), false, true, false, "something is listening but did not answer"},
 		{"unrelated server, 404", notFound.URL, true, false, false, "something other than Zotero is answering"},
 		{"200 without X-Zotero-Version", unsigned.URL, true, false, false, "something other than Zotero is answering"},
 		// Neither reaches a socket's silence: no scheme fails before any dial,
@@ -150,6 +153,11 @@ func TestClassifyPing(t *testing.T) {
 		{"connected, then timed out", dialTimeout, true, false, true, false},
 		{"connected, then reset", reset, true, false, true, false},
 		{"connected, then EOF", io.EOF, true, false, true, false},
+		// What a peer that closes before reading looks like when the transport
+		// notices first; it was misread as a probe error by an error-type rule.
+		{"connected, then closed as idle", errors.New("http: server closed idle connection"), true, false, true, false},
+		// The caller passes connected=false when the TLS handshake failed.
+		{"TLS handshake failed", errors.New("tls: first record does not look like a TLS handshake"), false, false, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			unresponsive, probeError := classifyPing(c.err, c.connected, c.proxied)

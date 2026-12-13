@@ -30,12 +30,13 @@ Planned and outstanding work is tracked in the
   HTTP answer. It now sorts the ping by what is known to have happened. If the
   connection was refused, it lists the causes in order: Zotero not running,
   Zotero on another port, or `zot` in a container or other network namespace
-  where `localhost` is not Zotero's machine. If a connection was made and no
-  answer came (a timeout or a hang-up), it says something is listening and did
-  not answer. If a server answered without Zotero's `X-Zotero-Version` header,
-  it says something other than Zotero is answering. Any other failure, such as
-  a dial that timed out, a DNS failure, a `--url` with no scheme, a TLS
-  mismatch or a proxy refusing the connection, is reported with its error.
+  where `localhost` is not Zotero's machine. If a connection was made, no TLS
+  handshake was rejected, and no answer came, it says something is listening
+  and did not answer, or names the proxy that did not. If a server answered
+  without Zotero's `X-Zotero-Version` header, it says something other than
+  Zotero is answering. Any other failure, such as
+  a dial that timed out, a DNS failure, a `--url` with no scheme, a rejected TLS
+  handshake or a proxy refusing the connection, is reported with its error.
   When the ping goes through a proxy from `HTTP_PROXY`, doctor names it and
   points at `NO_PROXY`. All of these still exit `4`.
 - **Changed meaning, without a schema bump.** `zot --json doctor` reports
@@ -49,8 +50,9 @@ Planned and outstanding work is tracked in the
   exiting `4` with a message that points at `zot doctor`, rather than exiting
   `1` with Go's raw "context deadline exceeded". zotgo had treated its own
   request timeout (five seconds locally, thirty on the Web API) as if the caller
-  had cancelled. A write that was fully sent and got no response reports that
-  it may have succeeded, since a retry could duplicate it.
+  had cancelled. A write that was sent and got no response instead reports
+  that it may have succeeded, since a retry could duplicate it, and exits `1`
+  like any write whose outcome is unknown.
 
 ## [1.0.0-rc.2] - 2026-11-15
 

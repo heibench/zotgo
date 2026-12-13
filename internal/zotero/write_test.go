@@ -592,3 +592,25 @@ func TestWriteRequest_FailedBeforeSendIsTransport(t *testing.T) {
 		t.Errorf("err = %v, want ErrTransport and not ErrWriteOutcomeUnknown", err)
 	}
 }
+
+// The authorize request changes no library, so an unanswered prompt is a
+// transport fault, safe to retry, never "the write may have succeeded".
+func TestWriteRequest_UnansweredAuthorizeIsNotOutcomeUnknown(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		<-release
+	}))
+	defer func() { close(release); srv.Close() }()
+
+	c := writeTestClient(srv.URL)
+	c.serverID = "srv"
+	_, _, err := c.writeRequest(context.Background(), http.MethodPost, "/api/local/authorize", writeOptions{
+		body:    []byte(`{"name":"test"}`),
+		keyless: true,
+		timeout: 150 * time.Millisecond,
+	})
+	if errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, ErrTransport) {
+		t.Errorf("err = %v, want ErrTransport and not ErrWriteOutcomeUnknown", err)
+	}
+}

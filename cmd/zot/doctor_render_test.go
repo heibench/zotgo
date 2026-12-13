@@ -142,6 +142,10 @@ func TestRenderHealth_KeepsActionableGuidance(t *testing.T) {
 	if !strings.Contains(proxied, "through the proxy http://proxy:3128") || !strings.Contains(proxied, "NO_PROXY") {
 		t.Errorf("proxied: missing proxy guidance:\n%s", proxied)
 	}
+	silentProxy := renderToString(zotero.Health{Endpoint: zotero.LocalProfile("http://x"), Unresponsive: true, Proxy: "http://proxy:3128"})
+	if !strings.Contains(silentProxy, "The proxy http://proxy:3128 accepted the connection but did not answer") || strings.Contains(silentProxy, "Something is listening at http://x") {
+		t.Errorf("silent proxy: blames the Zotero URL or omits the proxy:\n%s", silentProxy)
+	}
 	if strings.Contains(stranger, "through the proxy") {
 		t.Errorf("direct: names a proxy that was not used:\n%s", stranger)
 	}

@@ -37,6 +37,9 @@ func renderLocalStatus(w io.Writer, h zotero.Health) {
 	case h.Reachable:
 		fmt.Fprintf(w, "  %s Something other than Zotero is answering at %s\n", cross, h.Endpoint.BaseURL)
 		return
+	case h.Unresponsive && h.Proxy != "":
+		fmt.Fprintf(w, "  %s The proxy %s accepted the connection but did not answer\n", cross, h.Proxy)
+		return
 	case h.Unresponsive:
 		fmt.Fprintf(w, "  %s Something is listening at %s but did not answer\n", cross, h.Endpoint.BaseURL)
 		return
@@ -71,6 +74,8 @@ func renderLocalGuidance(w io.Writer, h zotero.Health) {
 		fmt.Fprint(w, "whether Zotero is running. Check the scheme and host in --url / ZOTGO_BASE_URL\n")
 		fmt.Fprint(w, "(Zotero listens on http://localhost:23119 by default), that the host resolves,\n")
 		fmt.Fprint(w, "and that no firewall drops the connection.\n")
+	case h.Unresponsive && h.Proxy != "":
+		fmt.Fprint(w, "\nThe proxy may be unable to reach Zotero, or slow to report it.\n")
 	case h.Unresponsive:
 		fmt.Fprint(w, "\nSomething accepted the connection but sent no answer. Zotero may still be\n")
 		fmt.Fprint(w, "starting or busy; re-run `zot doctor`. If it persists, another program may hold\n")

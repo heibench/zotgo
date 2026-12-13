@@ -353,11 +353,11 @@ func retryAfter(h http.Header) time.Duration {
 //
 // The caller's own cancellation or deadline (ctx is done) is returned unwrapped
 // by any sentinel: it is the caller's doing, and callers must be able to
-// errors.Is it. A failed dial means nothing accepted the connection, the only
-// signal that authoritatively means Zotero is not listening there. Anything
-// else, including the client's own timeout while ctx is still live, broke after
-// a connection existed, so it is a transport fault rather than evidence about
-// whether Zotero is running.
+// errors.Is it. A failed dial means nothing was reached at the address: the
+// connection was refused, or the host was unreachable or did not resolve.
+// Anything else, including the client's own timeout while ctx is still live,
+// failed after the dial, so it is a transport fault rather than evidence about
+// whether Zotero is running. `zot doctor` sorts its ping more finely.
 func classifyTransport(ctx context.Context, err error) error {
 	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		return err

@@ -15,6 +15,10 @@ func TestWriteFriendlyExplainsUnknownOutcome(t *testing.T) {
 	if !strings.Contains(msg, "may have succeeded") || !strings.Contains(msg, "duplicate") {
 		t.Errorf("unknown-outcome message is not actionable: %q", msg)
 	}
+	// The cause tells a timeout from an undecodable response, so it must survive.
+	if !strings.Contains(msg, "reading write response") || !errors.Is(got, zotero.ErrWriteOutcomeUnknown) {
+		t.Errorf("unknown-outcome message dropped its cause or sentinel: %q", msg)
+	}
 }
 
 func TestFriendlyMapsTransportAndRateLimit(t *testing.T) {

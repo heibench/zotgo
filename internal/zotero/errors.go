@@ -6,11 +6,12 @@ import (
 )
 
 var (
-	// ErrZoteroDown means the endpoint refused a connection: nothing is
-	// listening, so Zotero is not running.
+	// ErrZoteroDown means the dial failed: the connection was refused, or the
+	// host could not be reached or resolved. Nothing was reached at the address.
 	ErrZoteroDown = errors.New("zotero is not running")
-	// ErrTransport means the request failed other than by a refused dial: no
-	// response came, or the exchange broke. Zotero may well be running.
+	// ErrTransport means the request failed after the dial: no response came,
+	// the exchange broke, or a TLS or proxy step failed. Zotero may well be
+	// running.
 	ErrTransport = errors.New("zotero request failed")
 	// ErrBadPagination means Zotero advertised a rel="next" cursor that cannot
 	// be followed: no start offset, an unparseable one, or one that does not
