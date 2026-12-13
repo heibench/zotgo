@@ -67,7 +67,7 @@ two under `cmd/zot` authorize interactively, so they run only locally. Locally,
 `http://localhost:23119` when it is unset, and skips when nothing answers.
 Against an unattended sandbox the two `cmd/zot` tests each wait out the
 two-minute authorize timeout and fail; run
-`go test -tags live ./internal/... -run TestLive` there instead.
+`go test -tags live -count=1 ./internal/... -run TestLive` there instead.
 
 The live tests exist because the `httptest` fakes are seeded from shapes *we*
 captured, so the fakes encode our reading of the API and cannot falsify it. The
@@ -270,9 +270,10 @@ on `main`: write it as the commit message.
 - **Workflows wait for approval on a first-time contributor's PR**
   (`first_time_contributors`) and start at once for anyone who has contributed
   before. Until approval the only checks are whatever installed apps report, so
-  read the check names, not the count. `ok` proves CI ran only when the PR leaves
-  `.github/workflows/` untouched: a `pull_request` run uses the PR's own workflow
-  files, and the ruleset matches the check by name.
+  read the check names, not the count. A green `ok` means the PR's own checks
+  passed, not the repository's: a `pull_request` run uses the PR's workflow
+  files, `justfile` and `tools/`, and the ruleset matches `ok` by name. It
+  stands for this repository's gate only when the PR leaves all three alone.
 - **Do not count on code scanning for fork code.** CodeQL's default setup has
   analyzed same-repo PRs (#141) but not fork heads (#115 and #123 ran CI with no
   `Analyze` run), so fork code is first scanned on `main`, after merge. That is
@@ -280,22 +281,26 @@ on `main`: write it as the commit message.
   anything that runs a process.
 - **Read before running.** Read the entire diff, and check the file list for
   anything outside the stated scope before running any of it. Running the gate
-  runs the fork's own code, not only its Go: `justfile` recipes are shell,
-  `just check` builds tools from `tools/go.mod` and `tools/go.sum`,
-  `.goreleaser.yaml` hooks run in the snapshot build, and `live.yml` runs
+  or CI runs the fork's own code, not only its Go: `justfile` recipes are shell,
+  `just check` builds tools from `tools/go.mod` and `tools/go.sum`, and in CI
+  `.goreleaser.yaml` hooks run in the snapshot build and `live.yml` runs
   `internal/devtool/seedsandbox`. `just setup` sets `core.hooksPath` to the
-  relative `.githooks`, so in any clone where it ever ran, committing on a
-  checked-out fork branch runs that branch's hook. Check those, `go.mod`/`go.sum`,
-  `.github/`, network calls, `init()` and build tags first.
+  relative `.githooks`, so in any clone where it ever ran, checking out or
+  committing on a fork branch runs any hook that branch adds. Check those,
+  `go.mod`/`go.sum`, `.github/`, network calls, `init()` and build tags first.
 - **Run it where it cannot reach your library.** A fresh clone is not isolation:
   it shares your home directory and loopback. Any `_test.go` can read the whole
   library from a Zotero on `localhost:23119`, since Local API reads need no key,
   and can read zotgo's stored write key from `os.UserConfigDir()/zotgo` and
   delete items with it. Run fork code in a container or VM with no host home
-  mounted and no route to the host's port 23119. If you cannot, at least quit
-  Zotero and point `ZOTGO_CONFIG_DIR` at an empty directory, and treat that as
-  reducing exposure, not removing it. Then run `just check` and `just test`,
-  revert the fix, and confirm its test fails without it.
+  mounted, no credentials in its environment (a write-scoped `ZOTGO_API_KEY`
+  can change the library on zotero.org, and sync brings that home), and no
+  route to the host's port 23119: not `--network host`, and check from inside
+  that the host gateway does not answer on 23119. On the bare host, quitting
+  Zotero closes only the Local API; the data directory, the stored key and
+  every other file in your home stay readable, so that is not a substitute.
+  Then run `just check` and `just test`, revert the fix, and confirm its test
+  fails without it.
 - **Never merge a fork PR on a green check alone.** A `good first issue` label
   draws unsolicited PRs within hours, sometimes several racing for one issue
   (#120 drew #122 and #123), so apply it deliberately. Judge each PR on its
