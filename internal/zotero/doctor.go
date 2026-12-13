@@ -7,7 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"syscall"
+	"net/http/httptrace"
+	"sync/atomic"
 )
 
 // Health is a snapshot of whether zotgo can reach the active endpoint and what
@@ -91,20 +92,24 @@ func (c *Client) CheckHealth(ctx context.Context) Health {
 func (c *Client) checkLocal(ctx context.Context) Health {
 	h := Health{Endpoint: c.profile}
 
-	// Liveness + version. The connector ping is never gated by any pref. Only a
-	// failed dial means nothing is listening, and only a timeout or a hang-up
-	// means something accepted the connection and did not answer. Any other
-	// failure happened before either could be known, so it is reported as itself.
+	// Liveness + version. The connector ping is never gated by any pref. Its
+	// failure is sorted by what is known to have happened, not by the error's
+	// type: only a refused connection, with no proxy in between, means nothing is
+	// listening; only a connection that then timed out or was closed means
+	// something is listening and did not answer. Anything else (a dial that timed
+	// out, a DNS failure, a TLS mismatch, a proxy refusing) is reported as itself.
 	h.Proxy = proxyFor(c.profile.BaseURL)
-	resp, err := c.get(ctx, "/connector/ping")
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		ConnectDone: func(_, _ string, err error) {
+			if err == nil {
+				connected.Store(true)
+			}
+		},
+	}
+	resp, err := c.get(httptrace.WithClientTrace(ctx, trace), "/connector/ping")
 	if err != nil {
-		switch {
-		case errors.Is(classifyTransport(ctx, err), ErrZoteroDown):
-		case connectedThenSilent(err):
-			h.Unresponsive = true
-		default:
-			h.ProbeError = err.Error()
-		}
+		h.Unresponsive, h.ProbeError = classifyPing(err, connected.Load(), h.Proxy != "")
 		return h
 	}
 	h.Reachable = true
@@ -163,14 +168,34 @@ func (c *Client) checkWeb(ctx context.Context) Health {
 	return h
 }
 
-// connectedThenSilent reports whether a failed request had a connection that
-// then produced no answer: the client timed out waiting, or the peer hung up.
-func connectedThenSilent(err error) bool {
+// classifyPing sorts a failed ping. A refused dial with no proxy in between is
+// the only proof that nothing listens (both results zero); a connection that
+// then got no answer is unresponsive; anything else is a probe error, reported
+// with its text.
+func classifyPing(err error, connected, proxied bool) (unresponsive bool, probeError string) {
+	switch {
+	case !connected && !proxied && isRefused(err):
+		return false, ""
+	case connected && noAnswer(err):
+		return true, ""
+	default:
+		return false, err.Error()
+	}
+}
+
+// noAnswer reports whether a request on an established connection got no
+// response: the client timed out waiting, or the peer closed or reset the
+// connection, which surfaces as a failed read on every platform.
+func noAnswer(err error) bool {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return true
 	}
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "read" {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // proxyFor returns the proxy a request to baseURL goes through, as

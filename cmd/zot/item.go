@@ -475,7 +475,7 @@ func writeFriendly(err error) error {
 	case errors.Is(err, zotero.ErrWriteOutcomeUnknown):
 		// Wrap, don't replace: callers (e.g. attachment import) inspect this
 		// sentinel to classify a write as partial rather than failed.
-		return fmt.Errorf("the write may have succeeded, but Zotero's response was unreadable — check the library before retrying, since a retry could duplicate data (%w)", zotero.ErrWriteOutcomeUnknown)
+		return fmt.Errorf("the write may have succeeded, but no usable response came back from Zotero — check the library before retrying, since a retry could duplicate data (%w)", zotero.ErrWriteOutcomeUnknown)
 	}
 	return friendly(err)
 }

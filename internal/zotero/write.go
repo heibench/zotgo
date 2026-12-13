@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -91,9 +94,24 @@ func (c *Client) writeRequest(ctx context.Context, method, path string, opts wri
 		httpClient = &cp
 	}
 
+	// A request that was fully sent may have been applied even when no response
+	// follows, so its failure is an unknown outcome, not a transport fault: a
+	// retry could duplicate the write.
+	var wrote atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				wrote.Store(true)
+			}
+		},
+	}))
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, nil, classifyTransport(ctx, err)
+		classified := classifyTransport(ctx, err)
+		if wrote.Load() && errors.Is(classified, ErrTransport) {
+			return 0, nil, fmt.Errorf("%w: the request was sent but no response came: %v", ErrWriteOutcomeUnknown, err)
+		}
+		return 0, nil, classified
 	}
 	defer resp.Body.Close()
 	c.captureServerID(resp.Header)

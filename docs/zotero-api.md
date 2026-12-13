@@ -34,15 +34,21 @@ apply. Served by `server_localAPI.js`.
   applications on this computer to communicate with Zotero" + Local API).
 - Liveness is `GET /connector/ping`, never gated by a pref. Zotero answers `200`
   and puts `X-Zotero-Version` on every response it sends. So:
-  - the connection is refused → nothing is listening at that address: Zotero is
-    not running, serves another port (`extensions.zotero.httpServer.port`), or
-    the client is in another network namespace (a container, WSL2);
-  - the connection is accepted but no response comes (timeout, hang-up) →
-    something is listening and not answering, which says nothing either way;
+  - the connection is refused, with no proxy in between → nothing is listening
+    at that address: Zotero is not running, serves another port
+    (`extensions.zotero.httpServer.port`), or the client is in another network
+    namespace (a container, WSL2);
+  - a connection is made but no response comes (timeout, hang-up) → something
+    is listening and not answering, which says nothing either way;
   - a response without `X-Zotero-Version` → not Zotero, whatever its status;
-  - any other failure before a response (no URL scheme, a TLS mismatch, a proxy
-    refusing the connection) → reported as itself, since it never reached
-    whatever listens at the address.
+  - any other failure before a response (a dial that times out because packets
+    are dropped, a DNS failure, no URL scheme, a TLS mismatch, a proxy refusing
+    the connection) → reported as itself, since it shows nothing about what
+    listens at the address.
+
+  Whether a connection was made is observed (`httptrace`), not inferred from
+  the error's type: a dial that times out and a request that times out look
+  alike.
 
   A proxy from `HTTP_PROXY` applies to every address except loopback, so on a
   non-loopback `--url` each of these describes the proxy, not Zotero.

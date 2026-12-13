@@ -3,10 +3,14 @@ package zotero
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -122,3 +126,42 @@ func TestClientTimeout_IsTransport(t *testing.T) {
 		t.Fatalf("timeout misreported as ErrZoteroDown: %v", err)
 	}
 }
+
+// The rule behind the ping's verdict, on errors a stand-in socket cannot
+// produce portably: a dial that times out because packets are dropped never
+// connected, so it is not "something is listening"; a reset surfaces as a
+// failed read on every platform, including Windows, where it is WSAECONNRESET.
+func TestClassifyPing(t *testing.T) {
+	dialTimeout := &url.Error{Op: "Get", URL: "http://x", Err: &net.OpError{Op: "dial", Net: "tcp", Err: timeoutErr{}}}
+	refused := &url.Error{Op: "Get", URL: "http://x", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", refusedErrno())}}
+	reset := &url.Error{Op: "Get", URL: "http://x", Err: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("wsarecv", syscall.Errno(10054))}}
+	dns := &url.Error{Op: "Get", URL: "http://x", Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "x", IsNotFound: true}}}
+
+	for _, c := range []struct {
+		name               string
+		err                error
+		connected, proxied bool
+		unresponsive, pErr bool
+	}{
+		{"refused, direct", refused, false, false, false, false},
+		{"refused by a proxy", refused, false, true, false, true},
+		{"dial timed out, SYNs dropped", dialTimeout, false, false, false, true},
+		{"DNS failure", dns, false, false, false, true},
+		{"connected, then timed out", dialTimeout, true, false, true, false},
+		{"connected, then reset", reset, true, false, true, false},
+		{"connected, then EOF", io.EOF, true, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			unresponsive, probeError := classifyPing(c.err, c.connected, c.proxied)
+			if unresponsive != c.unresponsive || (probeError != "") != c.pErr {
+				t.Errorf("unresponsive=%v probeError=%q, want %v/%v", unresponsive, probeError, c.unresponsive, c.pErr)
+			}
+		})
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }

@@ -27,25 +27,30 @@ Planned and outstanding work is tracked in the
 
 - `zot doctor` says what its ping found instead of guessing (#151). It used to
   report "Zotero not running" for any failed ping and "Zotero running" for any
-  HTTP answer. It now tells three cases apart. If nothing accepted a
-  connection, it lists the causes in order: Zotero not running, Zotero on
-  another port, or `zot` in a container or other network namespace where
-  `localhost` is not Zotero's machine. If something accepted the connection and
-  never answered, it says so. If a server answered without Zotero's
-  `X-Zotero-Version` header, it says something other than Zotero is answering;
-  `zot --json doctor` then reports `zoteroRunning: false` where it used to say
-  `true`, which is what the field always claimed (`reachable` still says
-  whether anything answered). A failure from before any answer, such as a
-  `--url` with no scheme, a TLS mismatch or a proxy that refuses the
-  connection, is reported as itself rather than as one of those three. When
-  the ping goes through a proxy from `HTTP_PROXY`, doctor names it and points
-  at `NO_PROXY`. `zot --json doctor` gains `unresponsive`, `probeError` and
-  `proxy`. All of these still exit `4`.
-- A request that times out (something accepted the connection and never
-  answered) is now an environment fault, exiting `4` with a message that points
-  at `zot doctor`, rather than exiting `1` with Go's raw "context deadline
-  exceeded". zotgo had treated its own request timeout (five seconds locally,
-  thirty on the Web API) as if the caller had cancelled.
+  HTTP answer. It now sorts the ping by what is known to have happened. If the
+  connection was refused, it lists the causes in order: Zotero not running,
+  Zotero on another port, or `zot` in a container or other network namespace
+  where `localhost` is not Zotero's machine. If a connection was made and no
+  answer came (a timeout or a hang-up), it says something is listening and did
+  not answer. If a server answered without Zotero's `X-Zotero-Version` header,
+  it says something other than Zotero is answering. Any other failure, such as
+  a dial that timed out, a DNS failure, a `--url` with no scheme, a TLS
+  mismatch or a proxy refusing the connection, is reported with its error.
+  When the ping goes through a proxy from `HTTP_PROXY`, doctor names it and
+  points at `NO_PROXY`. All of these still exit `4`.
+- **Changed meaning, without a schema bump.** `zot --json doctor` reports
+  `zoteroRunning: false` when a server other than Zotero answers; it used to be
+  `true`, and the field was documented as "the Connector HTTP server accepted a
+  connection". It now means Zotero itself answered, and `reachable` still says
+  whether anything did. A script that read `zoteroRunning` as "something
+  answered" should read `reachable`. `zot --json doctor` also gains
+  `unresponsive`, `probeError` and `proxy`.
+- A request that times out after connecting is now an environment fault,
+  exiting `4` with a message that points at `zot doctor`, rather than exiting
+  `1` with Go's raw "context deadline exceeded". zotgo had treated its own
+  request timeout (five seconds locally, thirty on the Web API) as if the caller
+  had cancelled. A write that was fully sent and got no response reports that
+  it may have succeeded, since a retry could duplicate it.
 
 ## [1.0.0-rc.2] - 2026-11-15
 
